@@ -1,0 +1,14 @@
+Ben 10: Alien Force (PS2) for PC: patches and setup script
+Copyright (c) 2026 flyingpengz
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is
+distributed WITHOUT ANY WARRANTY. The full text is in LICENSE.
+
+The files in engine-patches/ and experimental/achievements/achievements.patch change ps2-native-recomp and quote lines of it:
+  Copyright (c) 2026 Samir Nuri (ps2-web-recomp, where the recompiler, the runtime and the tools started)
+  Copyright (c) 2026 exoteric33 and contributors
+  GPL-3.0-or-later; parts were first published under the MIT license, whose text and notices are in LICENSE-MIT.txt
+  https://github.com/exoteric33/ps2-native-recomp
+
+No part of the game is included. The game belongs to its owners.

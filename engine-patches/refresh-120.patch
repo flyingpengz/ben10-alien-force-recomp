@@ -1,0 +1,165 @@
+diff --git a/runtime/include/ps2/system.hpp b/runtime/include/ps2/system.hpp
+index 5cfa88a..9f343b1 100644
+--- a/runtime/include/ps2/system.hpp
++++ b/runtime/include/ps2/system.hpp
+@@ -60,6 +60,9 @@ struct Options {
+     bool widescreen_built = false;
+     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
+     bool rate_forced = false;
++    // --refresh 120: the EE and the GS get this many vertical blanks in the time of one console field (1 = the console, 2 = 119.88 Hz), for a game
++    // patched to take steps half as long. The line rate, timers, sound chip and the IOP's own vertical blank keep the console's time.
++    unsigned refresh_multiple = 1;
+     std::uint64_t max_frames = 0;
+     int run_ahead = 0;  // 0 (off), 1 or 2 predicted frames
+     std::string misses_path;
+@@ -153,6 +156,7 @@ std::uint64_t now_at(std::int64_t used);
+ bool frame_capture_requested(std::uint64_t frame);
+ std::uint64_t rtc_seconds();  // the clock the game reads, in seconds since 1970 (UTC), see Options::rtc_epoch
+ std::uint64_t hblank_cycles();
++double refresh_rate();  // the vertical blanks a second the game sees: 50 or 59.94, times Options::refresh_multiple
+ void set_budget(Cpu &c, std::int64_t cycles);
+ void schedule(int event, std::uint64_t at, std::function<void()> action);
+ std::uint64_t scheduled_at(int event);
+diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
+index c79a457..9e0901e 100644
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -185,9 +185,11 @@ void refill(Cpu &c) {
+ // 24,600,576 cycles. At 60 the pictures ran 0.1 % ahead of the sound the SPU2 makes at 48000 Hz of IOP time, and a film whose
+ // pictures a game counts in fields drifted against its own sound stream by about a millisecond a second.
+ std::uint64_t frame_cycles(std::uint64_t field) {
+-    if (g_options.pal) return kEeClock / 50u;
+-    constexpr std::uint64_t num = kEeClock * 1001u, den = 60000u;
+-    const std::uint64_t phase = field % 5u;  // num * 5 / den is whole, so the pattern repeats every five fields
++    const std::uint64_t multiple = g_options.refresh_multiple;
++    if (g_options.pal) return kEeClock / (50u * multiple);
++    constexpr std::uint64_t num = kEeClock * 1001u;
++    const std::uint64_t den = 60000u * multiple;
++    const std::uint64_t phase = field % (5u * multiple);  // num * 5 / 60000 is whole, so the pattern repeats every five console fields
+     return (phase + 1u) * num / den - phase * num / den;
+ }
+ 
+@@ -430,8 +432,10 @@ void predict();
+ 
+ void start_vblank_interrupts() {
+     hw::vblank_start();
+-    iop::vblank(true);
+-    schedule(hw::kEventVblankEnd + 100, now() + hblank_cycles() * 22u, [] { iop::vblank(false); });
++    if (g_frames % g_options.refresh_multiple == 0) {  // the IOP's drivers count these as time, so they stay at the console's rate
++        iop::vblank(true);
++        schedule(hw::kEventVblankEnd + 100, now() + hblank_cycles() * 22u, [] { iop::vblank(false); });
++    }
+     kernel::on_vblank_start();
+ }
+ 
+@@ -653,6 +657,8 @@ std::uint64_t rtc_seconds() {
+ // A line: 625 lines in two PAL fields, 525 in two NTSC ones (15,734 lines a second, the field rate above times 262.5)
+ std::uint64_t hblank_cycles() { return g_options.pal ? kEeClock * 2u / (50u * 625u) : kEeClock * 1001u * 2u / (60000u * 525u); }
+ 
++double refresh_rate() { return (g_options.pal ? 50.0 : 60000.0 / 1001.0) * g_options.refresh_multiple; }
++
+ void set_budget(Cpu &c, std::int64_t cycles) {
+     ++g_slices;
+     g_base = now();
+diff --git a/runtime/src/kernel.cpp b/runtime/src/kernel.cpp
+index 3a68350..9206ad0 100644
+--- a/runtime/src/kernel.cpp
++++ b/runtime/src/kernel.cpp
+@@ -1000,7 +1000,7 @@ void on_vblank_start() {
+     const std::uint64_t decoded = ipu::decode_commands();  // a film is playing while the video decoder is given work
+     if (decoded != g_pace_decoded) {
+         if (g_pace_set.on()) g_pace.decoder(frame_count());  // no hold (pace.hpp, kFilmRefreshes)
+-        g_film_left = static_cast<int>(pace::kFilmRefreshes);
++        g_film_left = static_cast<int>(pace::kFilmRefreshes * g_options.refresh_multiple);
+         if (trace_film) std::fprintf(stderr, "[ipu] f%llu %llu decode commands\n", static_cast<unsigned long long>(frame_count()),
+                                      static_cast<unsigned long long>(decoded - g_pace_decoded));
+     } else if (g_film_left) {
+diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
+index 0a0e4d6..e74f5ca 100644
+--- a/runtime/src/iop/sio2.cpp
++++ b/runtime/src/iop/sio2.cpp
+@@ -922,7 +922,7 @@ void flush_cards() {
+     if (snapshot::speculating()) return;
+     Card &c = g_card;
+     test_hook(c);
+-    if (!c.dirty || c.quiet.fetch_add(1) + 1 < 50) return;
++    if (!c.dirty || c.quiet.fetch_add(1) + 1 < 50 * g_options.refresh_multiple) return;
+     write_card(false);
+ }
+ 
+diff --git a/runtime/src/quick_keys.inc b/runtime/src/quick_keys.inc
+index 9bf68c6..b2e1eb1 100644
+--- a/runtime/src/quick_keys.inc
++++ b/runtime/src/quick_keys.inc
+@@ -824,7 +824,7 @@ std::string report_info(bool emergency, const fs::path &dir, bool has_state, boo
+     };
+     t += "Problem report of ps2run (pressed F9 in the game window)\n\n";
+     add("written:", stamp() + " (local time)");
+-    const double fps_target = g_options.pal ? 50.0 : 60000.0 / 1001.0;
++    const double fps_target = refresh_rate();
+     add("frame:", std::to_string(g_frames) + " (about " + minutes_text(static_cast<double>(g_frames) / fps_target) + " of game time)");
+     add("time since start:", minutes_text(std::chrono::duration<double>(Clock::now() - g_started).count()));
+     char speed[200];
+diff --git a/host/main.cpp b/host/main.cpp
+index 32bbfcc..54d7b4f 100644
+--- a/host/main.cpp
++++ b/host/main.cpp
+@@ -124,7 +124,7 @@ std::string disc_serial(const std::string &path) {
+ 
+ int usage() {
+     std::fprintf(stderr,
+-                 "usage: ps2run [elf] [--arg text]... [--frames n] [--run-ahead 0|1|2] [--ntsc] [--misses file]\n"
++                 "usage: ps2run [elf] [--arg text]... [--frames n] [--run-ahead 0|1|2] [--refresh 60|120] [--ntsc] [--misses file]\n"
+                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
+                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
+                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
+@@ -913,6 +913,14 @@ int main(int argc, char **argv) {
+             ps2::g_options.pal = a == "--pal";
+             ps2::g_options.rate_forced = true;
+         }
++        else if (a == "--refresh" && i + 1 < argc) {
++            const std::string rate = argv[++i];
++            if (rate != "60" && rate != "120") {
++                std::fprintf(stderr, "--refresh expects 60 or 120\n");
++                return 1;
++            }
++            ps2::g_options.refresh_multiple = rate == "120" ? 2 : 1;
++        }
+         else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
+         else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
+         else if (a == "--widescreen") ps2::g_options.widescreen = true;
+diff --git a/host/window.cpp b/host/window.cpp
+index 9aebbd7..ec840f8 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -2249,10 +2249,10 @@ void pace() {
+         const double started = audio_seconds();
+         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
+         const double steer = std::clamp((g_pipe->queued_ms() - kSteerMs) / kSteerMs * 0.02, -0.01, 0.01);
+-        const auto period = static_cast<std::uint64_t>(frequency / (ps2::g_options.pal ? 50.0 : 60000.0 / 1001.0) * (1.0 + steer));
++        const auto period = static_cast<std::uint64_t>(frequency / ps2::refresh_rate() * (1.0 + steer));
+         const std::uint64_t now = SDL_GetPerformanceCounter();
+         // more than two frames behind (a load, a hold): start counting again from now rather than rushing to catch up
+-        if (g_last && now < g_last + 2 * period) {
++        if (g_last && now < g_last + 2 * ps2::g_options.refresh_multiple * period) {
+             g_last += period;
+             wait_until(g_last);
+         } else {
+@@ -2284,7 +2284,7 @@ void pace() {
+         return;
+     }
+     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
+-    const std::uint64_t period = ps2::g_options.pal ? frequency / 50 : frequency * 1001 / 60000;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
++    const std::uint64_t period = (ps2::g_options.pal ? frequency / 50 : frequency * 1001 / 60000) / ps2::g_options.refresh_multiple;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
+     const std::uint64_t now = SDL_GetPerformanceCounter();
+     if (g_last && now - g_last < period) {
+         SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));
+@@ -2335,7 +2335,7 @@ void watch_slow(double seconds, double frames, double card_wait) {
+     slowhint::Sample s;
+     s.seconds = seconds;
+     s.frames = frames;
+-    s.full_rate = ps2::g_options.pal ? 50.0 : 60000.0 / 1001.0;
++    s.full_rate = ps2::refresh_rate();
+     s.card_wait = card_wait;
+     s.scale = g_scale_now;
+     s.classic = !g_other_renderer;

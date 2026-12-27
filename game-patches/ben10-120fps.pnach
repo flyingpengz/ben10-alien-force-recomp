@@ -1,0 +1,20 @@
+gametitle=Ben 10: Alien Force (SLUS_218.15) - 120 FPS (needs --refresh 120), films kept at 30
+patch=1,EE,00116568,word,AE0C0008
+patch=1,EE,00116C0C,word,00000000
+patch=1,EE,00116C14,word,00000000
+patch=1,EE,00116C1C,word,24030078
+patch=1,EE,00116C2C,word,3405FE04
+patch=1,EE,001D9CD8,word,10000003
+// film loop: call the small routine below instead of the frame function
+patch=1,EE,001CDC40,word,0C0AB9CA
+// one extra vblank wait, then the normal frame function: the loop decodes for 500 scan lines (3.8 of 4 refreshes), so one is enough
+patch=1,EE,002AE728,word,3C040047
+patch=1,EE,002AE72C,word,27BDFFF0
+patch=1,EE,002AE730,word,FFBF0000
+patch=1,EE,002AE734,word,0C0B39D8
+patch=1,EE,002AE738,word,8C8442EC
+patch=1,EE,002AE73C,word,0C078C14
+patch=1,EE,002AE740,word,00000000
+patch=1,EE,002AE744,word,DFBF0000
+patch=1,EE,002AE748,word,03E00008
+patch=1,EE,002AE74C,word,27BD0010

@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "game": "ben-10-alien-force",
+  "source": "memory",
+  "console": "ps2",
+  "versions": ">=0.1",
+  "achievements": [
+    {
+      "id": 1,
+      "title": "Pier Review",
+      "description": "Win your first fight at the pier",
+      "points": 5,
+      "type": "progression",
+      "trigger": "I:0xX50b28c_0xX00000c=h6e657241_I:0xX50b28c_0xX000010=h5f313061_I:0xX50b28c_0xX000018=h00613130_I:0xX50b28c_I:0xX0001fc_I:0xX000000_dfF00006c=f0.0_I:0xX50b28c_I:0xX0001fc_I:0xX000000_fF00006c=f1.0"
+    },
+    {
+      "id": 2,
+      "title": "Try This On for Size",
+      "description": "Use the Omnitrix to turn into an alien",
+      "points": 5,
+      "trigger": "I:0xX508fc4_I:0xX000218_0xX000008=h5f524843_I:0xX508fc4_I:0xX000218_d0xX000008=h5f524843_I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX00000c_dfF00003c=f0.0_I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX00000c_fF00003c>f0.0"
+    },
+    {
+      "id": 3,
+      "title": "Not Quite Myself",
+      "description": "Win the first fight at the pier while you are an alien",
+      "points": 10,
+      "trigger": "I:0xX50b28c_0xX00000c=h6e657241_I:0xX50b28c_0xX000010=h5f313061_I:0xX50b28c_0xX000018=h00613130_I:0xX50b28c_I:0xX0001fc_I:0xX000000_dfF00006c=f0.0_I:0xX50b28c_I:0xX0001fc_I:0xX000000_fF00006c=f1.0_I:0xX508fc4_I:0xX000218_0xX000008=h5f524843_I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX00000c_fF00003c>f0.0"
+    },
+    {
+      "id": 4,
+      "title": "Quick Change",
+      "description": "Turn into Swampfire and Big Chill without leaving the level or being defeated",
+      "points": 10,
+      "trigger": "I:0xX508fc4_I:0xX000218_0xX000008=h5f524843_I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX00000c_fF00003c=f1.0.1._I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX00000c_fF00003c=f2.0.1._I:0xX508fc4_I:0xX000218_R:0xX000008!=h5f524843"
+    },
+    {
+      "id": 5,
+      "title": "Lucky Seven",
+      "description": "Land a 7-hit combo",
+      "points": 10,
+      "trigger": "I:0xX508fc4_I:0xX000218_0xX000008=h5f524843_I:0xX508fc4_I:0xX000218_d0xX000008=h5f524843_I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX00000c_dfF000020<f7.0_I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX00000c_fF000020>=f7.0"
+    },
+    {
+      "id": 6,
+      "title": "Pocketful of Points",
+      "description": "Collect your first 25 Omnitrix Points",
+      "points": 5,
+      "trigger": "0xX8a8d44=3_fF8a8d48=f0.0_dfF8a8d4c<f25.0_fF8a8d4c>=f25.0_I:0xX508fc4_I:0xX000218_0xX000008=h5f524843_I:0xX508fc4_I:0xX000218_d0xX000008=h5f524843"
+    },
+    {
+      "id": 7,
+      "title": "Knight Shift",
+      "description": "Clear all eight Forever Knights out of the second fight at the pier",
+      "points": 10,
+      "type": "progression",
+      "trigger": "I:0xX50ac10_0xX00000c=h6e657241_I:0xX50ac10_0xX000010=h5f313061_I:0xX50ac10_0xX000018=h00623130_I:0xX50ac10_I:0xX0001fc_I:0xX000000_dfF00006c=f0.0_I:0xX50ac10_I:0xX0001fc_I:0xX000000_fF00006c=f1.0"
+    },
+    {
+      "id": 8,
+      "title": "Close Call",
+      "description": "Win one of the first two fights at the pier with 30 Stamina or less",
+      "points": 25,
+      "trigger": "I:0xX508fc4_I:0xX000218_0xX000008=h5f524843_I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX000000_fF000078>f0.0_I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX000000_fF000078<=f30.0SI:0xX50b28c_0xX00000c=h6e657241_I:0xX50b28c_0xX000010=h5f313061_I:0xX50b28c_0xX000018=h00613130_I:0xX50b28c_I:0xX0001fc_I:0xX000000_dfF00006c=f0.0_I:0xX50b28c_I:0xX0001fc_I:0xX000000_fF00006c=f1.0SI:0xX50ac10_0xX00000c=h6e657241_I:0xX50ac10_0xX000010=h5f313061_I:0xX50ac10_0xX000018=h00623130_I:0xX50ac10_I:0xX0001fc_I:0xX000000_dfF00006c=f0.0_I:0xX50ac10_I:0xX0001fc_I:0xX000000_fF00006c=f1.0"
+    },
+    {
+      "id": 9,
+      "title": "Second Wind",
+      "description": "Be defeated in the second fight at the pier, then go back and win it",
+      "points": 10,
+      "trigger": "I:0xX508fc4_I:0xX000218_I:0xX0001fc_I:0xX000000_fF000080=f1.0.1._I:0xX50ac10_0xX00000c=h6e657241_I:0xX50ac10_0xX000010=h5f313061_I:0xX50ac10_0xX000018=h00623130_I:0xX50ac10_I:0xX0001fc_I:0xX000000_dfF00006c=f0.0_I:0xX50ac10_I:0xX0001fc_I:0xX000000_fF00006c=f1.0_I:0xX50ac10_R:0xX000018!=h00623130"
+    }
+  ]
+}

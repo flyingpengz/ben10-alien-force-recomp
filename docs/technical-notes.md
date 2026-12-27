@@ -1,0 +1,50 @@
+# Technical notes: Ben 10: Alien Force (SLUS_218.15, CRC DB2DE310)
+
+Engine: ps2-native-recomp at commit 8e7b63b. "Base" is the unpatched game at 30 FPS. Only the first level was measured.
+
+## How the game keeps time
+- Frame function `001E3050` calls the wait `001D9B30`.
+- The wait: `001D9CC0` loads the display object `*(00473A30)`, `001D9CCC` reads its mode field (+8).
+  Mode 0 = `001D9CE0` WaitSema and `001D9CE8` WaitSema (two vblanks, 30 FPS). Mode 1 = only the second (60 FPS).
+  The semaphore is `*(004742EC)`, signalled by the vblank handler `001D92C8` (installed at `001D91F0`).
+- Step setup `00116C08`: mode 0 stores 1/29.97 (double) in `00473A38` and 600/30 = 20 in `004DAC98`;
+  mode 1 stores 1/59.94 and 600/60 = 10. The clock runs at 600 ticks a second (`00494FA4`).
+- The constructor `00116498` sets mode 0 (`00116568`).
+- It is a FIXED step per frame, not measured time. Global clock: `004E06D8`, advanced in `00138A78`.
+- World update `0021C110` gives one scaled tick value (`004EC1A8`, = `004DAC98` x time scale `004743E4`) to all its subsystems:
+  `0013BC78 00115A20 0023AED0 001FC350 00268440 00281900`.
+
+## Measurements (same scripted input, first level)
+| build | clock ticks/s | run left | jump height | jump time (refreshes) |
+|---|---|---|---|---|
+| base (30) | 600 | 3.469 | 0.689 | 30 |
+| naive (one wait, old step) | 1200 | stopped by the car, about twice the speed | 0.689 | 15 |
+| native60 (game's own mode 1) | 600 | 3.448 | 0.689 | 31 |
+
+Smaller steps, at 60 updates a second: 5 ticks (120 FPS step) run 3.385, jump 0.689 in twice the frames: correct.
+4 ticks (150 FPS step): Ben hangs at the top of the jump and never lands. Broken.
+
+## Films
+The film loop `001CDB28` shows one picture per call of `001E3050` (`001CDC40`), so mode 1 plays films too fast
+(44.9 pictures/s over the intro, normal 29.6). `ben10-60fps.pnach` adds one vblank wait there: 29.8.
+
+## 120 FPS
+- Engine: `refresh-120.patch` (against commit 8e7b63b) adds `--refresh 60|120`, default 60. At 120 the EE/GS vertical blank runs at 119.88 Hz;
+  line rate, timers, sound chip and the IOP's own vertical blank (controller driver) keep console time. Host pacing, film-active window, card write delay follow.
+- Game: `ben10-120fps.pnach` = native 60 mode with 120 in `00116C1C`, 1/119.88 in `00116C2C`. Step 5 ticks.
+- Films: the loop decodes for 500 scan lines (31.8 ms, timer) before it waits, so ONE extra vblank wait is right at 120 too (three gave 20 pictures/s).
+- EE speed 100 % is enough in the first level: no late updates at 100, 200 or 300 %. PS2_EE_SPEED is not set.
+- Per-frame counters found by comparing memory at 30/60/120: all are "seen this pass" stamps or the oldest-voice choice. None used as time.
+
+| first level | 30 | 60 | 120 |
+|---|---|---|---|
+| run speed (units/s) | 5.627 | 5.633 | 5.630 |
+| jump height | 0.689 | 0.689 | 0.689 |
+| ticks/s | 600 | 600 | 600 |
+| films, pictures/s | 29.6 | 29.8 | 29.9 |
+
+## Proper widescreen (game-patches/make-widescreen.py)
+- 2D camera 00112728: virtual screen 640x480 -> 853x480 (0011280C..). Layout reads its bounds (001128B0), so HUD goes to the real screen edges, fades/bars/backdrops still fill.
+- Films 001CDB28/001CD608: raw block uploads, no drawing. Now decoded into depth memory and drawn at 3/4 width on black (routine at 001D9890, list 001D99F0; 001D80F0 and 001E30C0 nopped = unused copy list and its sender).
+- Pause grid (Grp_Grid_*, 455 wide) widened to 606.67 only while a full-screen picture (widget flag 8) that has a Grid group itself is open: check 001E2DD8, routine 001D9914, hook 002472A0. The title picture also has flag 8 while Profiles is first laid out, hence the Grid test.
+- 3D side culling: planes +30 units outwards = 122/122 frames identical over a run+tips+enemy intro (first level); -30 inwards = all differ. So nothing is cut at the sides.

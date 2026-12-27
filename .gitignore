@@ -1,0 +1,43 @@
+# The engine, everything built from the game, and anything taken from a disc stay out of this repository.
+/engine/
+/games/
+/generated/
+/build/
+*.iso
+*.bin
+*.cue
+*.img
+*.chd
+*.cso
+*.zip
+*.7z
+*.rar
+*.elf
+SLUS*
+SLES*
+*.ps2
+*.mcd
+*.mc2
+*.sav
+*.state
+*.sstate
+*.dmp
+*.exe
+*.dll
+*.o
+*.obj
+*.a
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+*.webp
+*.mp4
+*.wav
+*.ppm
+*.log
+keys.ini
+__pycache__/
+# written by setup.ps1
+/Play *.bat
