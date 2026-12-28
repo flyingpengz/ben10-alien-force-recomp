@@ -45,8 +45,8 @@ internet connection.
 The script downloads the engine, its build tools (about 312 MB) and PCSX2's widescreen patch, then builds the game. For 60 FPS add
 `-Version 60`, and for 120 FPS without the HUD, menu and film fixes add `-Version 120`.
 
-> The script is new. Fetching and patching the engine and applying the game patches have been tested, and the patched game program
-> matches the working builds exactly. Downloading the tools and doing a complete build from an empty folder has not been tested yet.
+> Tested from an empty folder on one Windows 11 PC: the script downloaded everything, built the 120 FPS widescreen version, and the game
+> started and ran. The `120` and `60` versions have not been built with this script yet.
 
 Good to know:
 
