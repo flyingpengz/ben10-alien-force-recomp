@@ -14,19 +14,19 @@ ran on it at 30 FPS. The work here is what comes on top.
 | Wanted | Status | Where it stands |
 |---|---|---|
 | **Key rebinding** | Built into the engine, not tested here | Press F1 in the game and choose *Change keys*, or edit `keys.ini`. It covers keyboard, mouse and controllers. |
-| **Above 60 FPS** | Works at 120 FPS as far as tested | Game speed, jump height and films match the original in the first level. It averages 120 FPS up to the first fight, with short dips to between 104 and 111. |
+| **Above 60 FPS** | Works at 120 FPS as far as tested | Game speed, jump height and films match the original in the first level. It averages 120 FPS from startup through the first two fights, and the slowest 1% of frames in those fights ran at 115 to 118 FPS. |
 | **Proper widescreen** | Mostly done | The 3D view, HUD, menus, text and films have the right shape in 16:9. The title art and the pause background are still stretched. |
 | **Achievements** | Early test version | 9 achievements for level 1 unlock at the right moment in scripted tests. The setup script does not include them yet, and they are not in RecompLauncher or RetroAchievements. |
 
 ## What has been tested
 
-- From power-on through the logos, films, title screen and menus into the first level and its first fights.
+- From power-on through the logos, films, title screen and menus into the first level and its first two fights.
+- Saving, including quitting right after a save and a crash during play.
 - Everything ran on one Windows 11 PC.
 
-**Not tested yet:** the rest of the game, most alien forms, bosses, two players and real controllers. Expect problems there.
+**Not tested yet:** the rest of the game, most alien forms, bosses, two players, real controllers, long sessions, and a
+screen running at 120 Hz. Expect problems there.
 The game has not been played through.
-
-**Being worked on now:** the frame rate dips in fights, and late frames (up to 2%) when achievements are on.
 
 ## Set it up
 
@@ -51,6 +51,8 @@ The script downloads the engine, its build tools (about 312 MB) and PCSX2's wide
 Good to know:
 
 - Set your monitor to 120 Hz in Windows, or half of the frames are never shown.
+- The widescreen version draws at 3x resolution with PCSX2's renderer on Direct3D 12. If your graphics card struggles, lower the resolution
+  in the F1 menu, or set `scale` in `engine\games\ben10-120-wide\keys.ini`.
 - When the game says the memory card is unformatted, choose *Format*. Each version has its own memory card.
 - F1 opens the quick menu, F5 saves, F8 loads and F11 is full screen.
 
@@ -63,8 +65,8 @@ timers and the controller keep the console's time, so nothing speeds up. The mea
 
 | Folder | What is in it |
 |---|---|
-| `engine-patches/` | the engine change that adds `--refresh 120` |
-| `game-patches/` | the 60 and 120 FPS patches, the widescreen patch for HUD, menus and films, and the script that writes it |
+| `engine-patches/` | the engine changes: `refresh-120.patch` adds `--refresh 120`, `faster.patch` removes slowdowns and freezes while saving |
+| `game-patches/` | the 60 and 120 FPS patches, the widescreen patch for HUD, menus and films, the script that writes it, and the picture settings |
 | `experimental/achievements/` | the achievements test: code, draft list and how it connects |
 | `docs/` | technical notes |
 
@@ -76,8 +78,9 @@ added. Please don't ask for them or post them here. What you build from your dis
 ## Credits and license
 
 - [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp) by exoteric33 and contributors, which started from
-  [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) by Samir Nuri and includes graphics code from
-  [PCSX2](https://github.com/PCSX2/pcsx2).
+  [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) by Samir Nuri and includes
+  [PCSX2](https://github.com/PCSX2/pcsx2)'s graphics code (Copyright PCSX2 Dev Team, GPL-3.0-or-later). The widescreen version draws with that
+  renderer, and `faster.patch` changes a small part of it.
 - The 16:9 patch for the 3D view is by Sergx12, from [PCSX2's patch collection](https://github.com/PCSX2/pcsx2_patches). It is
   downloaded during setup and not included here.
 - [Recomp Achievements](https://github.com/elripalda/RecompAchievements) by Ripalda, used by the achievements test and not included here.

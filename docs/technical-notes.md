@@ -48,3 +48,16 @@ The film loop `001CDB28` shows one picture per call of `001E3050` (`001CDC40`), 
 - Films 001CDB28/001CD608: raw block uploads, no drawing. Now decoded into depth memory and drawn at 3/4 width on black (routine at 001D9890, list 001D99F0; 001D80F0 and 001E30C0 nopped = unused copy list and its sender).
 - Pause grid (Grp_Grid_*, 455 wide) widened to 606.67 only while a full-screen picture (widget flag 8) that has a Grid group itself is open: check 001E2DD8, routine 001D9914, hook 002472A0. The title picture also has flag 8 while Profiles is first laid out, hence the Grid test.
 - 3D side culling: planes +30 units outwards = 122/122 frames identical over a run+tips+enemy intro (first level); -30 inwards = all differ. So nothing is cut at the sides.
+
+## Speed (engine-patches/faster.patch)
+- The engine's classic renderer takes about 7 of the 8.3 ms per picture in fights. PCSX2's renderer (Direct3D 12) takes about 3 ms, also at 3x resolution. That was the main cause of the dips in fights.
+- Stalls of 28 to 63 ms: the memory card file was written and flushed on the emulation thread. A background thread does it now. `PS2_CARD_THREAD=0` brings the old way back.
+- `gif.cpp` moved the rest of a buffer forward after every packet, about 21% of the vector unit thread. It keeps an offset now.
+- PCSX2's renderer used 3 swap chain buffers. On a 60 Hz desktop, handing over a picture then blocked for 4 to 5.7 ms. With 5 buffers it takes 0.2 ms. `PS2_SWAP_BUFFERS=3` brings the old number back, and `PS2_SWAP_LOG=1` prints the times.
+
+| fights, one PC | before | now |
+|---|---|---|
+| slowest 1% of frames | 64 to 66 FPS | 115 to 118 FPS |
+| longest frame | 20 to 22 ms | 11 to 12.5 ms |
+
+The PC was busier during the final "before" runs, so part of that difference does not come from these changes.

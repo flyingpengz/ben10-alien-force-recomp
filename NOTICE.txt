@@ -11,4 +11,11 @@ The files in engine-patches/ and experimental/achievements/achievements.patch ch
   GPL-3.0-or-later; parts were first published under the MIT license, whose text and notices are in LICENSE-MIT.txt
   https://github.com/exoteric33/ps2-native-recomp
 
+engine-patches/faster.patch also changes the engine's copy of PCSX2's renderer and quotes lines of it:
+  Copyright (C) 2002-2026 PCSX2 Dev Team, GPL-3.0-or-later
+  https://github.com/PCSX2/pcsx2
+The renderer itself is not included here; it comes with the engine.
+
+game-patches/settings-fast.ini is the engine's own settings file with two lines changed (scale and renderer).
+
 No part of the game is included. The game belongs to its owners.

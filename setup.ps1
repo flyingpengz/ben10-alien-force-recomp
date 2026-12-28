@@ -29,11 +29,18 @@ if (-not (Test-Path -LiteralPath (Join-Path $engine '.git'))) {
     Invoke-Step 'Downloading the engine' { git clone --config core.autocrlf=false --no-checkout $EngineSource $engine }
     Invoke-Step 'Choosing the engine version' { git -C $engine checkout --quiet --detach $commit }
 }
-$enginePatch = Join-Path $root 'engine-patches\refresh-120.patch'
-if (Select-String -LiteralPath (Join-Path $engine 'host\main.cpp') -Pattern '"--refresh"' -SimpleMatch -Quiet) {
-    Write-Host '== The engine is patched already'
-} else {
-    Invoke-Step 'Patching the engine' { git -C $engine apply $enginePatch }
+# Each patch, a file it changes and a word that is only there once the patch is in
+$enginePatches = @(
+    @('refresh-120.patch', 'host\main.cpp', '"--refresh"'),
+    @('faster.patch', 'runtime\src\iop\sio2.cpp', 'card_writer_loop')
+)
+foreach ($entry in $enginePatches) {
+    $file, $changed, $word = $entry
+    if (Select-String -LiteralPath (Join-Path $engine $changed) -Pattern $word -SimpleMatch -Quiet) {
+        Write-Host "== $file is in the engine already"
+    } else {
+        Invoke-Step "Patching the engine with $file" { git -C $engine apply (Join-Path $root "engine-patches\$file") }
+    }
 }
 if ($PrepareOnly) { Write-Host 'The engine is ready. Nothing was built.'; exit 0 }
 
@@ -75,7 +82,13 @@ try {
     }
 } finally { Pop-Location }
 
-# 5. Something to double-click
+# 5. The widescreen version draws with PCSX2's renderer at 3x resolution. A settings file that is there already is left alone.
+$settings = Join-Path $engine "games\$name\keys.ini"
+if ($Version -eq '120-wide' -and -not (Test-Path -LiteralPath $settings)) {
+    Copy-Item -LiteralPath (Join-Path $gamePatches 'settings-fast.ini') -Destination $settings
+}
+
+# 6. Something to double-click
 # On the same drive the build links the disc image into the engine folder; on another drive the game reads your file where it is.
 $disc = "games/$name/disc.iso"
 if (-not (Test-Path -LiteralPath (Join-Path $engine "games\$name\disc.iso"))) { $disc = $Iso.Replace('%', '%%') }
@@ -83,6 +96,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $engine "games\$name\disc.iso"))) { 
 @echo off
 title Ben 10 Alien Force (keep this window open while you play)
 cd /d "%~dp0engine"
+set PS2_GS_API=d3d12
 build\native-$name\ps2run.exe games/$name/patched/SLUS_218.15 --disc "$disc" --window --game-dir games/$name --memcard games/$name/ben10.ps2 --widescreen --refresh $refresh --patches games/$name/patches.txt
 if errorlevel 1 (echo. & echo The game stopped with an error. The lines above say why. & pause)
 "@ | Set-Content -LiteralPath (Join-Path $root "$title.bat") -Encoding Oem

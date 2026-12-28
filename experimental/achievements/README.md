@@ -8,13 +8,13 @@ Test Mode: no launcher, no account and no network. It covers level 1 only, and n
 | `ben10-draft.json` | the draft list, 9 achievements |
 | `make-list.py` | writes that list |
 | `achievements.cpp`, `achievements.hpp` | the code added to the engine's `host` folder |
-| `achievements.patch` | the changes to existing engine files, on top of `engine-patches/refresh-120.patch` |
+| `achievements.patch` | the changes to existing engine files, on top of both patches in `engine-patches` |
 
 The library is not included. The build expects it in the engine's `third_party/rl-achievements`; the version used was commit
 `493eca89f4951a6055008bcdba83e00ed39aeae5`. `RL_ACH_TEST` names the list and `RL_ACH_TEST_LOG` the log file.
 `setup.ps1` does not build this version yet.
 
-Known problem: up to 2% of frames come slightly late with achievements on. The cause is not known yet.
+Speed: in 4 pairs of runs per renderer, achievements on or off made no difference beyond the normal variation between runs.
 
 ## How it is connected
 - `rl_ach_init("ps2")` with a bounds-checked reader: main memory 0x00000000-0x01FFFFFF, scratchpad 0x02000000-0x02003FFF, the same as rcheevos.

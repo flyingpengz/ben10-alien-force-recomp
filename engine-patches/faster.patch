@@ -1,0 +1,318 @@
+--- a/runtime/src/gs/gif.cpp
++++ b/runtime/src/gs/gif.cpp
+@@ -301,6 +301,16 @@
+     std::uint64_t left = 0;
+     bool eop = false;
+     std::vector<std::uint8_t> data;
++    // The bytes of `data` already let out. They are dropped when all are out, or once they are the larger part: taking each packet
++    // off the front moved everything behind it, several times a frame when a list lets its textures through one by one.
++    std::size_t out = 0;
++    bool empty() const { return out == data.size(); }
++    void tidy(bool all = false) {
++        if (out == data.size()) data.clear();
++        else if (all || out >= data.size() - out) data.erase(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(out));
++        else return;
++        out = 0;
++    }
+ } g_held;
+ 
+ bool hold_here() { return !gs::queue::vu_active() || gs::queue::role() == gs::queue::Role::Vu; }
+@@ -377,15 +387,16 @@
+ void release(bool only_one) {
+     Held &h = g_held;
+     std::size_t done = 0;
+-    const std::uint32_t total = static_cast<std::uint32_t>(h.data.size() / 16);
++    const std::uint32_t total = static_cast<std::uint32_t>((h.data.size() - h.out) / 16);
+     while (done < total && (!h.masked || h.mid_packet)) {
+-        const std::uint8_t *at = h.data.data() + done * 16;
++        const std::uint8_t *at = h.data.data() + h.out + done * 16;
+         const std::uint32_t n = packet_length(at, static_cast<std::uint32_t>(total - done));
+         out(3, at, n);
+         done += n;
+         if (only_one && !h.mid_packet) break;
+     }
+-    h.data.erase(h.data.begin(), h.data.begin() + static_cast<std::ptrdiff_t>(done * 16));
++    h.out += done * 16;
++    h.tidy();
+ }
+ 
+ }
+@@ -518,7 +529,7 @@
+             release(false);
+         }
+         if ((path & 3) == 3) {
+-            if (!h.data.empty() || (h.masked && !h.mid_packet) || h.left < qwc) {  // it would be held or cut: as bytes, then
++            if (!h.empty() || (h.masked && !h.mid_packet) || h.left < qwc) {  // it would be held or cut: as bytes, then
+                 gs::TripTicket ticket;
+                 std::memcpy(&ticket, data, sizeof ticket);
+                 std::vector<std::uint8_t> bytes = gs::trip_fetch(ticket);
+@@ -545,7 +556,7 @@
+         out(path, data, qwc);
+         return;
+     }
+-    if (h.data.empty() && (!h.masked || h.mid_packet)) {
++    if (h.empty() && (!h.masked || h.mid_packet)) {
+         std::uint32_t done = 0;
+         while (done < qwc && (!h.masked || h.mid_packet)) done += packet_length(data + static_cast<std::size_t>(done) * 16, qwc - done);
+         out(3, data, done);
+@@ -697,9 +708,9 @@
+     h.masked = masked;
+     // The packet that starts as the mask drops gets through even if the mask goes straight
+     // back up; the rest waits for more GIF traffic or for VIF1 to go idle with it still down.
+-    if (was && !masked && !h.data.empty()) {
++    if (was && !masked && !h.empty()) {
+         release(true);
+-        h.flowing = !h.data.empty();
++        h.flowing = !h.empty();
+     }
+ }
+ 
+@@ -748,6 +759,7 @@
+         s.pod(g_held.flowing);
+         s.pod(g_held.left);
+         s.pod(g_held.eop);
++        g_held.tidy(true);
+         s.vec(g_held.data);
+         s.pod(g_last_tag);
+         return;
+--- a/runtime/src/iop/sio2.cpp
++++ b/runtime/src/iop/sio2.cpp
+@@ -20,6 +20,7 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <map>
++#include <condition_variable>
+ #include <mutex>
+ #include <string>
+ #include <system_error>
+@@ -848,13 +849,105 @@
+ // run ends while the game is in the middle of a save, or something went wrong) is still written, since it is what the game has,
+ // but only after the file it replaces was copied, whatever the time since the last copy: so a whole card is never replaced by a
+ // broken one without a copy, and the next run finds the file damaged and goes back to that copy.
+-bool write_card_file(Card &c, bool hurry) {
+-    const std::string problem = card_problem(c.data.data(), c.data.size());
++bool write_card_file(Card &c, const std::vector<std::uint8_t> &data, bool hurry) {
++    const std::string problem = card_problem(data.data(), data.size());
+     static bool said = false;
+     if (!problem.empty() && !said) std::fprintf(stderr, "[mc] warning: the card the game has now fails the check (%s); the card file is copied before it is replaced\n", problem.c_str());
+     said = said || !problem.empty();
+     if (!hurry || !problem.empty()) back_up(c, !problem.empty());
+-    return os::replace_file(c.file, c.data.data(), c.data.size());
++    return os::replace_file(c.file, data.data(), data.size());
++}
++
++// The usual write (50 frames after a save) forces the file to the disk, which held the game up for 30 to 60 ms. It is made by a thread of
++// its own instead, from a copy of the card taken with the card lock held, so the file is still one whole card of one moment. One write at
++// a time: a card that changes meanwhile stays marked and is written after it, so writes keep their order. Every other write (the end of
++// the run, the window closed, Ctrl+C) first waits for that one, and a crash counts a write under way as a card not written yet.
++// PS2_CARD_THREAD=0 writes on the emulation thread as before. The browser build has no such thread.
++struct CardWriter {
++    std::mutex lock;
++    std::condition_variable wake;
++    std::vector<std::uint8_t> copy;       // the writer's own while under_way is set
++    std::atomic<bool> under_way{false};
++    bool started = false, wanted = false;
++};
++CardWriter &card_writer() {
++    static CardWriter *const w = new CardWriter;  // never freed: the thread may outlive the statics
++    return *w;
++}
++
++bool wait_for_card_writer(int limit_ms) {
++    CardWriter &w = card_writer();
++    for (int i = 0; w.under_way.load(std::memory_order_acquire); ++i) {
++        if (i * 2 >= limit_ms) return false;
++        std::this_thread::sleep_for(std::chrono::milliseconds(2));
++    }
++    return true;
++}
++
++void card_not_written(Card &c) {
++    static std::atomic<bool> complained{false};
++    if (!complained.exchange(true)) std::fprintf(stderr, "[mc] cannot write %s (the card stays in memory and is tried again)\n", c.file.c_str());
++    c.quiet = 0;
++    c.dirty = true;
++}
++
++void card_writer_loop() {
++    CardWriter &w = card_writer();
++    Card &c = g_card;
++    for (;;) {
++        {
++            std::unique_lock<std::mutex> hold(w.lock);
++            w.wake.wait(hold, [&] { return w.wanted; });
++            w.wanted = false;
++        }
++        static const int slow = std::atoi(os::env("PS2_TEST_CARD_SLOW").c_str());  // tests only: the write takes this many ms longer
++        if (slow > 0) {
++            std::fprintf(stderr, "[mc] test: the writer waits\n");
++            std::this_thread::sleep_for(std::chrono::milliseconds(slow));
++        }
++        const bool ok = write_card_file(c, w.copy, false);
++        if (ok) std::fprintf(stderr, "[mc] card file written: %s\n", c.file.c_str());
++        else card_not_written(c);
++        w.under_way.store(false, std::memory_order_release);
++        if (ok && g_options.on_memcard_saved) g_options.on_memcard_saved();
++    }
++}
++
++// Hands the card to the writer; false when it must be written here instead.
++bool hand_to_card_writer(Card &c) {
++#ifdef __EMSCRIPTEN__
++    (void)c;
++    return false;
++#else
++    static const bool off = os::env("PS2_CARD_THREAD") == "0";
++    if (off) return false;
++    CardWriter &w = card_writer();
++    if (w.under_way.load(std::memory_order_acquire)) return true;  // the card stays marked and is handed over in a later frame
++    if (!w.started) {
++        try {
++            std::thread(card_writer_loop).detach();
++        } catch (const std::system_error &) {
++            return false;
++        }
++        w.started = true;
++    }
++    {
++        std::lock_guard<std::mutex> hold(c.lock);
++        w.under_way.store(true, std::memory_order_release);  // before the mark goes: a crash between the two still finds one of them
++        if (!c.dirty.exchange(false)) {
++            w.under_way.store(false, std::memory_order_release);
++            return true;
++        }
++        c.quiet = 0;
++        w.copy = c.data;
++    }
++    {
++        std::lock_guard<std::mutex> hold(w.lock);
++        w.wanted = true;
++    }
++    w.wake.notify_one();
++    return true;
++#endif
+ }
+ 
+ // PS2_TEST_CARD_DIRTY=<frame>[,stop][,hold][,crash] is a switch for scripts/test_memcard.py, not for players. At that frame a marker text is
+@@ -865,8 +958,9 @@
+ // writes to address 0 right after the change (a crash; on Windows the handler in host/main.cpp then writes the card). With ",raw"
+ // the page's ECC is left as it was, so the card fails card_problem, as one cut in the middle of a page would.
+ void test_hook(Card &c) {
+-    static const std::string spec = os::env("PS2_TEST_CARD_DIRTY");
+-    if (spec.empty() || !c.present) return;
++    static const std::string first = os::env("PS2_TEST_CARD_DIRTY"), second = os::env("PS2_TEST_CARD_AGAIN");  // the second change, written the same way
++    if (first.empty() || !c.present) return;
++    const std::string &spec = !second.empty() && ps2::frames_run() > std::strtoull(first.c_str(), nullptr, 10) ? second : first;
+     const std::uint64_t at = std::strtoull(spec.c_str(), nullptr, 10);
+     if (ps2::frames_run() > at && spec.find(",hold") != std::string::npos) c.quiet = 0;
+     if (ps2::frames_run() != at) return;
+@@ -893,7 +987,12 @@
+ // the file is not written at all and keeps the last whole card.
+ void write_card(bool hurry) {
+     Card &c = g_card;
+-    if (!c.present || !c.dirty || c.file.empty()) return;
++    if (!c.present || c.file.empty()) return;
++    if (!wait_for_card_writer(hurry ? 3000 : 15000)) {  // the console gives a program about five seconds to end
++        std::fprintf(stderr, "[mc] %s is still being written, so it is not written again now\n", c.file.c_str());
++        return;
++    }
++    if (!c.dirty) return;
+     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
+     if (!hurry) hold.lock();
+     else
+@@ -904,11 +1003,8 @@
+     }
+     if (!c.dirty.exchange(false)) return;  // another thread wrote it in the meantime
+     c.quiet = 0;
+-    if (!write_card_file(c, hurry)) {
+-        static bool complained = false;
+-        if (!complained) std::fprintf(stderr, "[mc] cannot write %s (the card stays in memory and is tried again)\n", c.file.c_str());
+-        complained = true;
+-        c.dirty = true;
++    if (!write_card_file(c, c.data, hurry)) {
++        card_not_written(c);
+         return;
+     }
+     std::fprintf(stderr, "[mc] card file written: %s\n", c.file.c_str());
+@@ -923,7 +1019,7 @@
+     Card &c = g_card;
+     test_hook(c);
+     if (!c.dirty || c.quiet.fetch_add(1) + 1 < 50 * g_options.refresh_multiple) return;
+-    write_card(false);
++    if (!hand_to_card_writer(c)) write_card(false);
+ }
+ 
+ // the end of the run (the window was closed, the frame limit was reached, the game stopped, Ctrl+C): the card file is written now
+@@ -949,7 +1045,9 @@
+ // the copy could not be written.
+ int save_card_after_crash(const char **where) {
+     Card &c = g_card;
+-    if (!c.present || !c.dirty || c.crash_file.empty()) return 0;
++    if (!c.present || c.crash_file.empty()) return 0;
++    const bool written = wait_for_card_writer(2000);  // a whole card from before the crash, on a thread of its own
++    if (written && !c.dirty) return 0;
+     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
+     for (int i = 0; i < 100 && !hold.try_lock(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+     if (!hold.owns_lock()) return 2;
+--- a/pcsx2-gs/pcsx2/GS/Renderers/DX12/GSDevice12.cpp
++++ b/pcsx2-gs/pcsx2/GS/Renderers/DX12/GSDevice12.cpp
+@@ -1,6 +1,10 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
+ #include "GS/GS.h"
+ #include "GS/GSGL.h"
+ #include "GS/GSPerfMon.h"
+@@ -1167,7 +1171,16 @@
+ {
+ 	// With vsync off, we only need two buffers. Same for blocking vsync.
+ 	// With triple buffering, we need three.
++#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: PS2_SWAP_BUFFERS=3..8, a game that draws more pictures than the screen shows waits for a free one with 3
++	static const u32 s_mailbox_buffers = []() {
++		const char* text = std::getenv("PS2_SWAP_BUFFERS");
++		const int n = text ? std::atoi(text) : 0;
++		return (n >= 3 && n <= 8) ? static_cast<u32>(n) : 5u;
++	}();
++	return (m_vsync_mode == GSVSyncMode::Mailbox) ? s_mailbox_buffers : 2;
++#else
+ 	return (m_vsync_mode == GSVSyncMode::Mailbox) ? 3 : 2;
++#endif
+ }
+ 
+ bool GSDevice12::CreateSwapChain()
+@@ -1527,7 +1540,31 @@
+ 
+ 	const UINT sync_interval = static_cast<UINT>(m_vsync_mode == GSVSyncMode::FIFO);
+ 	const UINT flags = (m_vsync_mode == GSVSyncMode::Disabled && m_using_allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
++#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: PS2_SWAP_LOG=1 prints once in 120 pictures how long Windows took to accept them
++	static const bool s_swap_log = std::getenv("PS2_SWAP_LOG") != nullptr;
++	if (s_swap_log)
++	{
++		static double s_total = 0.0, s_longest = 0.0;
++		static int s_count = 0;
++		const auto start = std::chrono::steady_clock::now();
++		m_swap_chain->Present(sync_interval, flags);
++		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++		s_total += ms;
++		s_longest = std::max(s_longest, ms);
++		if (++s_count == 120)
++		{
++			std::fprintf(stderr, "[swap] Present %.2f ms on average, longest %.2f ms\n", s_total / s_count, s_longest);
++			s_total = s_longest = 0.0;
++			s_count = 0;
++		}
++	}
++	else
++	{
++		m_swap_chain->Present(sync_interval, flags);
++	}
++#else
+ 	m_swap_chain->Present(sync_interval, flags);
++#endif
+ 
+ 	InvalidateCachedState();
+ }
