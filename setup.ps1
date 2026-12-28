@@ -67,18 +67,23 @@ foreach ($file in $patches) { $arguments += '--pnach', (Join-Path $gamePatches $
 $arguments += '--pnach', $community.Replace('\', '/'), '--pnach-section', 'Widescreen 16:9'
 Push-Location $engine
 try {
-    . (Join-Path $engine 'tools\portable\env.ps1') -Quiet
     Invoke-Step 'Building the game (this takes several minutes)' {
-        & (Join-Path $engine 'tools\portable\mingit\usr\bin\bash.exe') @arguments
+        & {  # a scope of its own: env.ps1 sets $root and $name, which this script uses too
+            . (Join-Path $engine 'tools\portable\env.ps1') -Quiet
+            & (Join-Path $engine 'tools\portable\mingit\usr\bin\bash.exe') @arguments
+        }
     }
 } finally { Pop-Location }
 
 # 5. Something to double-click
+# On the same drive the build links the disc image into the engine folder; on another drive the game reads your file where it is.
+$disc = "games/$name/disc.iso"
+if (-not (Test-Path -LiteralPath (Join-Path $engine "games\$name\disc.iso"))) { $disc = $Iso.Replace('%', '%%') }
 @"
 @echo off
 title Ben 10 Alien Force (keep this window open while you play)
 cd /d "%~dp0engine"
-build\native-$name\ps2run.exe games/$name/patched/SLUS_218.15 --disc games/$name/disc.iso --window --game-dir games/$name --memcard games/$name/ben10.ps2 --widescreen --refresh $refresh --patches games/$name/patches.txt
+build\native-$name\ps2run.exe games/$name/patched/SLUS_218.15 --disc "$disc" --window --game-dir games/$name --memcard games/$name/ben10.ps2 --widescreen --refresh $refresh --patches games/$name/patches.txt
 if errorlevel 1 (echo. & echo The game stopped with an error. The lines above say why. & pause)
-"@ | Set-Content -LiteralPath (Join-Path $root "$title.bat") -Encoding Ascii
+"@ | Set-Content -LiteralPath (Join-Path $root "$title.bat") -Encoding Oem
 Write-Host "Done. Double-click `"$title.bat`" to play."
