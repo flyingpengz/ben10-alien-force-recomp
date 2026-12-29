@@ -1,0 +1,25 @@
+# Builds "Ben 10 Setup.exe" from app/. A tag such as v0.2.0 also puts it on the Releases page.
+name: Windows app
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: bash app/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ben 10 Setup
+          path: Ben 10 Setup.exe
+      - if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "Ben 10 Setup.exe" --verify-tag --title "Ben 10 Alien Force for PC $GITHUB_REF_NAME" --notes "Download **Ben 10 Setup.exe**, open it, choose the disc image of your own US copy, press Install, then Play. The README has the details. There are no game files in the download."

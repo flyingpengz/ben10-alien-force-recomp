@@ -1,0 +1,313 @@
+// The app's window: choose the disc image, watch the installation, play.
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Ben 10: Alien Force for PC (unofficial)")]
+[assembly: AssemblyProduct("Ben 10: Alien Force for PC (unofficial)")]
+[assembly: AssemblyVersion("0.2.0.0")]
+
+namespace Ben10
+{
+    class Window : Form
+    {
+        static readonly Color Back = Color.FromArgb(24, 28, 26), Field = Color.FromArgb(40, 46, 43), Green = Color.FromArgb(120, 220, 60), Soft = Color.FromArgb(175, 185, 180);
+        const string DefaultFolder = @"C:\Games\Ben 10 Alien Force";
+
+        readonly Panel setup = new Panel(), working = new Panel(), ready = new Panel();
+        readonly TextBox iso = new TextBox(), folder = new TextBox();
+        readonly Label problem = new Label(), stage = new Label(), percent = new Label(), where = new Label();
+        readonly CheckBox shortcut = new CheckBox();
+        readonly ProgressBar bar = new ProgressBar();
+        readonly Button install, cancelButton, play;
+        CancellationTokenSource stop;
+        Game game;
+
+        Window()
+        {
+            Text = "Ben 10: Alien Force";
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            Font = new Font("Segoe UI", 10f);
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(600, 400);
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Back; ForeColor = Color.White;
+
+            foreach (Panel p in new[] { setup, working, ready }) { p.Dock = DockStyle.Fill; p.Visible = false; Controls.Add(p); }
+
+            // 1. Choose
+            Put(setup, Title("Install Ben 10: Alien Force"), 30, 22, 540, 36);
+            Put(setup, Note("You need a disc image (.iso) made from your own copy of the US PS2 version. The app downloads the rest, about 380 MB, and builds the game on your PC."), 30, 62, 540, 44);
+            Put(setup, Caption("Your disc image"), 30, 118, 300, 22);
+            Put(setup, iso, 30, 142, 420, 28); Put(setup, Small("Browse...", PickIso), 460, 141, 110, 29);
+            Put(setup, Caption("Install to"), 30, 182, 300, 22);
+            Put(setup, folder, 30, 206, 420, 28); Put(setup, Small("Change...", PickFolder), 460, 205, 110, 29);
+            shortcut.Text = "Put a shortcut on the desktop"; shortcut.Checked = true;
+            Put(setup, shortcut, 30, 246, 400, 26);
+            problem.ForeColor = Color.FromArgb(255, 150, 110);
+            Put(setup, problem, 30, 278, 540, 46);
+            install = Big("Install", delegate { Begin(); });
+            Put(setup, install, 390, 334, 180, 44);
+            foreach (TextBox box in new[] { iso, folder }) { box.BackColor = Field; box.ForeColor = Color.White; box.BorderStyle = BorderStyle.FixedSingle; }
+            iso.AccessibleName = "Disc image"; folder.AccessibleName = "Install folder";
+            iso.ReadOnly = folder.ReadOnly = true;
+            folder.Text = DefaultFolder;
+
+            // 2. Install
+            Put(working, Title("Installing"), 30, 22, 540, 36);
+            Put(working, Note("This takes a few minutes, longer on a slower PC. Your PC will be busy meanwhile. You can leave this window in the background."), 30, 62, 540, 44);
+            Put(working, stage, 30, 150, 440, 26);
+            percent.TextAlign = ContentAlignment.TopRight;
+            Put(working, percent, 480, 150, 90, 26);
+            bar.Maximum = 1000; bar.Style = ProgressBarStyle.Continuous;
+            Put(working, bar, 30, 180, 540, 22);
+            cancelButton = Small("Cancel", delegate { AskCancel(); });
+            Put(working, cancelButton, 460, 344, 110, 32);
+
+            // 3. Play
+            Put(ready, Title("Ready to play"), 30, 22, 540, 36);
+            play = Big("Play", delegate { Play(); });
+            Put(ready, play, 30, 72, 220, 56);
+            Put(ready, Note("The first time, the game says the memory card is unformatted. Choose Format, and you can save.\r\n\r\n" +
+                "F1 opens the menu for keys, controller and picture. F11 is full screen.\r\n\r\n" +
+                "For the full 120 FPS, set your monitor to 120 Hz or more in the Windows display settings."), 30, 148, 540, 130);
+            Put(ready, where, 30, 296, 540, 40); where.ForeColor = Soft;
+            Put(ready, Small("Open folder", delegate { Process.Start("explorer.exe", "\"" + game.Root + "\""); }), 30, 344, 120, 32);
+
+            FormClosing += delegate(object s, FormClosingEventArgs e)
+            {
+                if (stop == null || e.CloseReason == CloseReason.WindowsShutDown) return;
+                if (AskCancel()) return;
+                e.Cancel = true;
+                closeAfterCancel = stop.IsCancellationRequested;
+            };
+        }
+
+        // Pieces of the window
+        static void Put(Control parent, Control c, int x, int y, int w, int h) { c.SetBounds(x, y, w, h); parent.Controls.Add(c); }
+        static Label Title(string t) { return new Label { Text = t, Font = new Font("Segoe UI Semibold", 16f), ForeColor = Green }; }
+        static Label Note(string t) { return new Label { Text = t, ForeColor = Soft }; }
+        static Label Caption(string t) { return new Label { Text = t }; }
+        static Button Small(string t, EventHandler click)
+        {
+            var b = new Button { Text = t, FlatStyle = FlatStyle.Flat, BackColor = Field, ForeColor = Color.White };
+            b.FlatAppearance.BorderColor = Color.FromArgb(90, 100, 95);
+            b.Click += click;
+            return b;
+        }
+        static Button Big(string t, EventHandler click)
+        {
+            Button b = Small(t, click);
+            b.Font = new Font("Segoe UI Semibold", 13f); b.BackColor = Green; b.ForeColor = Color.Black;
+            return b;
+        }
+        void Show(Panel page) { foreach (Panel p in new[] { setup, working, ready }) p.Visible = p == page; }
+        void ShowReady() { where.Text = "Installed in " + game.Root; Show(ready); play.Focus(); }
+
+        void PickIso(object sender, EventArgs e)
+        {
+            string file = AskForIso();
+            if (file != null) { iso.Text = file; problem.Text = ""; }
+        }
+
+        // The chosen file, or null. A wrong disc image is refused here, before anything is downloaded.
+        string AskForIso()
+        {
+            using (var d = new OpenFileDialog { Title = "Choose your Ben 10: Alien Force disc image", Filter = "Disc image (*.iso)|*.iso" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return null;
+                string wrong = Disc.Problem(d.FileName);
+                if (wrong == null) return d.FileName;
+                MessageBox.Show(this, wrong, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
+            }
+        }
+
+        void PickFolder(object sender, EventArgs e)
+        {
+            using (var d = new FolderBrowserDialog { Description = "The game gets its own folder inside the one you choose." })
+                if (d.ShowDialog(this) == DialogResult.OK) { folder.Text = Path.Combine(d.SelectedPath, "Ben 10 Alien Force"); problem.Text = ""; }
+        }
+
+        string WhatIsMissing()
+        {
+            if (iso.Text == "") return "Choose your disc image first.";
+            string wrong = Disc.Problem(iso.Text);
+            if (wrong != null) return wrong;
+            // the build goes through Unix tools and CMake, which trip over some characters in a path, such as an apostrophe
+            if (!Regex.IsMatch(folder.Text, @"^[A-Za-z]:\\[A-Za-z0-9 ._()\\-]*$"))
+                return "The install folder's path may only have English letters, numbers, spaces and . _ - ( ) in it. " + DefaultFolder + " works.";
+            // the build tools have long file names inside, and Windows stops at 260 letters
+            if (folder.Text.Length > 80) return "The install folder's path is too long. Choose one closer to the top of the drive, such as " + DefaultFolder;
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT || !Environment.Is64BitOperatingSystem || WindowsBuild() < 18362)
+                return "This needs a 64-bit Windows 10 (version 1903 or later) or Windows 11.";
+            try
+            {
+                Directory.CreateDirectory(folder.Text);
+                string probe = Path.Combine(folder.Text, "write-test.tmp");
+                File.WriteAllText(probe, ""); File.Delete(probe);
+                if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder.Text))).AvailableFreeSpace < Installer.NeededBytes)
+                    return "That drive needs at least 4 GB of free space.";
+            }
+            catch (Exception e) { return "The game cannot be installed there (" + e.Message.TrimEnd('.') + "). Choose another folder."; }
+            return null;
+        }
+
+        static int WindowsBuild()
+        {
+            object build = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", "0");
+            int n; return int.TryParse(build as string, out n) ? n : 0;
+        }
+
+        void Begin()
+        {
+            problem.Text = WhatIsMissing() ?? "";
+            if (problem.Text != "") return;
+            game = new Game(folder.Text);
+            if (game.Installed) { ShowReady(); return; }
+
+            stage.Text = "Starting"; percent.Text = ""; bar.Value = 0; cancelButton.Enabled = true;
+            Show(working);
+            stop = new CancellationTokenSource();
+            string image = iso.Text;
+            bool wantShortcut = shortcut.Checked;
+            int shown = -1; string shownText = null;
+            var installer = new Installer(game, image, stop.Token, delegate(double at, string text)
+            {
+                int now = (int)(at * 1000);
+                if (now == shown && text == shownText) return;
+                shown = now; shownText = text;
+                BeginInvoke((Action)delegate { bar.Value = Math.Min(1000, now); stage.Text = text; percent.Text = now / 10 + "%"; });
+            });
+            var thread = new Thread(delegate()
+            {
+                string failed = null;
+                try { installer.Run(); }
+                catch (OperationCanceledException) { failed = "The installation was cancelled. Press Install to go on where it stopped."; }
+                catch (SetupError e) { failed = e.Message; }
+                catch (Exception e) { failed = "Something went wrong: " + e.Message + " Press Try again."; }
+                BeginInvoke((Action)delegate { Finish(failed, wantShortcut); });
+            });
+            thread.IsBackground = true;
+            thread.Start();
+            Native.StayAwake(true);
+        }
+
+        void Finish(string failed, bool wantShortcut)
+        {
+            Native.StayAwake(false);
+            bool closing = stop.IsCancellationRequested && closeAfterCancel;
+            stop = null;
+            if (closing) { Close(); return; }
+            if (failed != null)
+            {
+                problem.Text = failed;
+                install.Text = "Try again";
+                Show(setup);
+                return;
+            }
+            try
+            {
+                string app = Path.Combine(game.Root, Game.AppFile);
+                if (!string.Equals(app, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)) File.Copy(Application.ExecutablePath, app, true);
+                if (wantShortcut) MakeShortcut(app);
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(this, "The game is installed, but the shortcut could not be made: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            ShowReady();
+            Native.FlashWindow(Handle, true);
+        }
+
+        bool closeAfterCancel;
+        bool AskCancel()
+        {
+            if (stop == null) return true;
+            if (MessageBox.Show(this, "Stop the installation? You can go on later where it stopped.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
+            if (stop == null) return true;   // it finished while the question was open
+            cancelButton.Enabled = false; stage.Text = "Stopping";
+            stop.Cancel();
+            return false;   // the window goes back to the first page when everything has ended
+        }
+
+        static void MakeShortcut(string app)
+        {
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            dynamic link = shell.CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Ben 10 Alien Force.lnk"));
+            link.TargetPath = app;
+            link.WorkingDirectory = Path.GetDirectoryName(app);
+            link.Save();
+        }
+
+        void Play()
+        {
+            if (!File.Exists(game.DiscPath))
+            {
+                MessageBox.Show(this, "Your disc image is not where it was. Please show the app where it is now.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                string file = AskForIso();
+                if (file == null) return;
+                game.SetDisc(file);
+            }
+            play.Enabled = false; play.Text = "Playing";
+            Process process;
+            try { process = game.Play(); }
+            catch (Exception e)
+            {
+                play.Enabled = true; play.Text = "Play";
+                MessageBox.Show(this, "The game could not be started: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            WindowState = FormWindowState.Minimized;
+            process.EnableRaisingEvents = true;
+            process.Exited += delegate
+            {
+                int code = process.ExitCode;
+                try { BeginInvoke((Action)delegate { Played(code); }); } catch (InvalidOperationException) { }   // the window was closed meanwhile
+            };
+        }
+
+        void Played(int code)
+        {
+            play.Enabled = true; play.Text = "Play";
+            WindowState = FormWindowState.Normal;
+            if (code != 0)
+                MessageBox.Show(this, "The game stopped with an error. What it said is in the newest file in\r\n" + Path.Combine(game.Folder, "logs"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        [STAThread]
+        static void Main()
+        {
+            Native.SetProcessDPIAware();
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            var window = new Window();
+            // Started from its installed place, or downloaded again: straight to Play
+            foreach (string place in new[] { Path.GetDirectoryName(Application.ExecutablePath), DefaultFolder })
+            {
+                var found = new Game(place);
+                if (window.game == null && found.Installed) window.game = found;
+            }
+            if (window.game != null) window.ShowReady(); else window.Show(window.setup);
+            Application.Run(window);
+        }
+    }
+
+    static class Native
+    {
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] public static extern bool FlashWindow(IntPtr window, bool invert);
+        [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+        // Keeps the PC from going to sleep during the installation
+        public static void StayAwake(bool on) { SetThreadExecutionState(on ? 0x80000001u : 0x80000000u); }
+    }
+}

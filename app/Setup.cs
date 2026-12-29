@@ -1,0 +1,475 @@
+// The Windows app: pick your disc image, press Install, then Play.
+// It does what setup.ps1 does for the 120 FPS widescreen version, without Git, PowerShell or a command window.
+// Written for the C# compiler that is part of Windows (C# 5, .NET Framework 4), so the app is one small file that needs nothing installed.
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace Ben10
+{
+    // An error whose text is meant for the player.
+    class SetupError : Exception
+    {
+        public SetupError(string message) : base(message) { }
+        public SetupError(string message, Exception inner) : base(message, inner) { }
+    }
+
+    class Tool
+    {
+        public string Name, Url, Sha256, Top, Probe;
+        public long Size;
+        public string File { get { return Url.Substring(Url.LastIndexOf('/') + 1); } }
+    }
+
+    static class Disc
+    {
+        const int Sector = 2048;
+        public const uint WantedCrc = 0xDB2DE310;
+
+        // Null when this is the disc image the patches were made for, otherwise what is wrong with it.
+        public static string Problem(string path)
+        {
+            if (!File.Exists(path)) return "That file is not there any more.";
+            try
+            {
+                using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    byte[] volume = Read(f, 16L * Sector, Sector);
+                    if (volume == null || Encoding.ASCII.GetString(volume, 1, 5) != "CD001")
+                        return "This is not a disc image in the .iso format.";
+                    // the root folder: its first sector and its length are in the volume descriptor
+                    long at = BitConverter.ToUInt32(volume, 156 + 2);
+                    int length = (int)Math.Min(BitConverter.ToUInt32(volume, 156 + 10), 1u << 20);
+                    byte[] folder = Read(f, at * Sector, length);
+                    if (folder == null) return "The disc image is damaged or incomplete.";
+                    for (int i = 0; i < folder.Length; )
+                    {
+                        int size = folder[i];
+                        if (size == 0) { i = (i / Sector + 1) * Sector; continue; }
+                        if (i + size > folder.Length || i + 33 + folder[i + 32] > folder.Length) break;
+                        string name = Encoding.ASCII.GetString(folder, i + 33, folder[i + 32]);
+                        if (name.StartsWith("SLUS_218.15", StringComparison.OrdinalIgnoreCase))
+                        {
+                            byte[] program = Read(f, (long)BitConverter.ToUInt32(folder, i + 2) * Sector, (int)Math.Min(BitConverter.ToUInt32(folder, i + 10), 64u << 20));
+                            if (program == null) return "The disc image is damaged or incomplete.";
+                            uint crc = 0;
+                            for (int w = 0; w + 4 <= program.Length; w += 4) crc ^= BitConverter.ToUInt32(program, w);
+                            return crc == WantedCrc ? null : "This disc image has a changed or damaged copy of the game. An unmodified one is needed.";
+                        }
+                        i += size;
+                    }
+                    return "This is not the US version of Ben 10: Alien Force for the PS2 (SLUS-21815). Other versions and games do not work.";
+                }
+            }
+            catch (IOException e) { return "The file cannot be read: " + e.Message; }
+            catch (UnauthorizedAccessException) { return "Windows does not allow reading that file."; }
+        }
+
+        static byte[] Read(FileStream f, long at, int length)
+        {
+            var data = new byte[length];
+            f.Position = at;
+            for (int have = 0; have < length; )
+            {
+                int got = f.Read(data, have, length - have);
+                if (got == 0) return null;
+                have += got;
+            }
+            return data;
+        }
+    }
+
+    // The installed game: where its files are and how it is started.
+    class Game
+    {
+        public const string Name = "ben10-120-wide";
+        public const string AppFile = "Ben 10 Alien Force.exe";
+        public readonly string Root;
+        public Game(string root) { Root = Path.GetFullPath(root); }
+        public string Engine { get { return Path.Combine(Root, "engine"); } }
+        public string Folder { get { return Path.Combine(Engine, "games", Name); } }
+        public string Runner { get { return Path.Combine(Engine, "build", "native-" + Name, "ps2run.exe"); } }
+        string DiscNote { get { return Path.Combine(Root, "disc-image.txt"); } }
+        // written last, so it is only there when everything before it worked
+        public bool Installed { get { return File.Exists(DiscNote) && File.Exists(Runner); } }
+
+        public void SetDisc(string iso) { File.WriteAllText(DiscNote, iso, new UTF8Encoding(false)); }
+
+        // On the same drive the build links the disc image into the game's folder; on another drive the game reads the player's file.
+        public string DiscPath
+        {
+            get
+            {
+                string linked = Path.Combine(Folder, "disc.iso");
+                if (File.Exists(linked)) return linked;
+                return File.Exists(DiscNote) ? File.ReadAllText(DiscNote).Trim() : "";
+            }
+        }
+
+        public Process Play()
+        {
+            string disc = DiscPath.StartsWith(Engine, StringComparison.OrdinalIgnoreCase) ? "games/" + Name + "/disc.iso" : DiscPath;
+            string g = "games/" + Name;
+            var start = new ProcessStartInfo(Runner,
+                g + "/patched/SLUS_218.15 --disc \"" + disc + "\" --window --game-dir " + g + " --memcard " + g + "/ben10.ps2" +
+                " --widescreen --refresh 120 --patches " + g + "/patches.txt");
+            start.WorkingDirectory = Engine;
+            start.UseShellExecute = false;
+            start.EnvironmentVariables["PS2_GS_API"] = "d3d12";
+            return Process.Start(start);
+        }
+    }
+
+    class Installer
+    {
+        // The engine version the patches were made for
+        const string Commit = "8e7b63b14a41a3b0996bb54e551362510e2cef4e";
+        const string EngineUrl = "https://github.com/exoteric33/ps2-native-recomp/archive/" + Commit + ".zip";
+        public const long NeededBytes = 4L << 30;
+
+        // The same files, with the same checksums, as the engine's own scripts/portable.ps1
+        static readonly Tool[] Tools = {
+            new Tool { Name = "mingit", Url = "https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.2/MinGit-2.56.0.2-64-bit.zip",
+                Sha256 = "da35e72aa21c005a5a0d298cfbae110bc1609a815730ea0dde84b01a1b3cd3be", Size = 39806486, Top = "", Probe = @"usr\bin\sh.exe" },
+            new Tool { Name = "ninja", Url = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+                Sha256 = "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65", Size = 291570, Top = "", Probe = "ninja.exe" },
+            new Tool { Name = "python", Url = "https://www.python.org/ftp/python/3.13.16/python-3.13.16-embed-amd64.zip",
+                Sha256 = "97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297", Size = 11439094, Top = "", Probe = "python.exe" },
+            new Tool { Name = "busybox", Url = "https://frippery.org/files/busybox/busybox-w64u-FRP-6075-g169694ebd.exe",
+                Sha256 = "6e263d154d8548d1eb936f65d1d8312c80df31c45974e48d6335e4dcc0f4f34c", Size = 675840, Top = "", Probe = "busybox.exe" },
+            new Tool { Name = "cmake", Url = "https://github.com/Kitware/CMake/releases/download/v4.4.4/cmake-4.4.4-windows-x86_64.zip",
+                Sha256 = "bace36e94b31c68ab6fa295f26dfa11219e0701cf7c94b0284a7d1cb13dac536", Size = 54400562, Top = "cmake-4.4.4-windows-x86_64", Probe = @"bin\cmake.exe" },
+            new Tool { Name = "llvm-mingw", Url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20260908/llvm-mingw-20260908-ucrt-x86_64.zip",
+                Sha256 = "1bcf74d06b724aeecaa6412ca85f5b26fb1da770e7cdcefa9263c9c5c3ad34b6", Size = 190677197, Top = "llvm-mingw-20260908-ucrt-x86_64", Probe = @"bin\clang++.exe" },
+        };
+        // MinGit lacks these small commands; BusyBox is all of them, told apart by its file name
+        static readonly string[] Applets = { "ln", "realpath", "sha256sum", "sha1sum", "md5sum", "cksum", "sleep", "tee", "stat", "seq", "nproc" };
+
+        readonly Game game;
+        readonly string iso, portable;
+        readonly CancellationToken cancel;
+        readonly Action<double, string> progress;   // 0 to 1, and what is happening
+        StreamWriter log;
+        public string LogPath { get { return Path.Combine(game.Root, "install-log.txt"); } }
+
+        public Installer(Game game, string iso, CancellationToken cancel, Action<double, string> progress)
+        {
+            this.game = game; this.iso = Path.GetFullPath(iso); this.cancel = cancel; this.progress = progress;
+            portable = Path.Combine(game.Engine, "tools", "portable");
+        }
+
+        public void Run()
+        {
+            Directory.CreateDirectory(game.Root);
+            using (log = new StreamWriter(LogPath, false, new UTF8Encoding(false)))
+            {
+                log.AutoFlush = true;
+                try { Steps(); }
+                catch (Exception e) { lock (log) log.WriteLine(e); throw; }
+            }
+        }
+
+        void Steps()
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            string patched = Path.Combine(game.Engine, ".ben10-patched");
+            progress(0, "Downloading the engine");
+            // Without the marker the source files are laid out afresh, so a stopped install never leaves half-patched ones
+            bool fresh = !File.Exists(patched);
+            if (fresh)
+            {
+                string zip = Path.Combine(game.Root, "engine.zip");
+                File.Delete(zip);
+                Download(EngineUrl, zip, 0, 0, 0.01, "Downloading the engine");
+                Unzip(zip, game.Engine, "ps2-native-recomp-" + Commit, 0.01, 0.02, "Unpacking the engine");
+                File.Delete(zip);
+            }
+
+            long total = 0, done = 0;
+            foreach (Tool t in Tools) total += t.Size;
+            foreach (Tool t in Tools)
+            {
+                InstallTool(t, 0.02 + 0.33 * done / total, 0.02 + 0.33 * (done + t.Size) / total);
+                done += t.Size;
+            }
+
+            string patches = Path.Combine(game.Root, "patches");
+            foreach (string name in new[] { "refresh-120.patch", "faster.patch", "ben10-120fps.pnach", "ben10-widescreen-2d.pnach", "settings-fast.ini" })
+                Extract(name, Path.Combine(patches, name));
+            if (fresh)
+            {
+                progress(0.35, "Applying the 120 FPS and speed changes");
+                Execute(Path.Combine(portable, @"mingit\cmd\git.exe"), "apply " + Quote(Path.Combine(patches, "refresh-120.patch")) + " " + Quote(Path.Combine(patches, "faster.patch")), null);
+                File.WriteAllText(patched, Commit);
+            }
+
+            progress(0.36, "Downloading the widescreen patch");
+            string community = Path.Combine(game.Engine, "isos", "patches", "SLUS-21815_DB2DE310.pnach");
+            if (!File.Exists(community))
+                Execute(Path.Combine(portable, @"python\python.exe"), "-I -X utf8 scripts/pnach.py fetch " + Quote(iso) + " --out isos/patches", null);
+            if (!File.Exists(community)) throw new SetupError("The widescreen patch could not be downloaded.");
+
+            Build(patches, community);
+
+            string settings = Path.Combine(game.Folder, "keys.ini");
+            if (!File.Exists(settings)) File.Copy(Path.Combine(patches, "settings-fast.ini"), settings);
+            if (!File.Exists(game.Runner)) throw new SetupError("The build ended without making the game.");
+            progress(0.99, "Finishing");
+            game.SetDisc(iso);
+        }
+
+        void Build(string patches, string community)
+        {
+            progress(0.37, "Getting ready to build");
+            string arguments = "scripts/port.sh " + Game.Name + " " + Quote(Slashes(iso)) + " --native-only --no-explore" +
+                " --pnach " + Quote(Slashes(Path.Combine(patches, "ben10-120fps.pnach"))) +
+                " --pnach " + Quote(Slashes(Path.Combine(patches, "ben10-widescreen-2d.pnach"))) +
+                " --pnach " + Quote(Slashes(community)) + " --pnach-section \"Widescreen 16:9\"";
+            // The build writes its progress, "[12/345] Building ...", into a ninja.log in the folder it is working on
+            var stages = new[] {
+                new { Folder = "runtime-native-*", From = 0.45, To = 0.60, Text = "Building the engine" },
+                new { Folder = "renderer-native-*", From = 0.60, To = 0.80, Text = "Building the graphics" },
+                new { Folder = "native-" + Game.Name, From = 0.80, To = 0.98, Text = "Building the game" },
+            };
+            string build = Path.Combine(game.Engine, "build");
+            DateTime began = DateTime.UtcNow;
+            double reached = 0.37;
+            Execute(Path.Combine(portable, @"mingit\usr\bin\bash.exe"), arguments, delegate
+            {
+                if (!Directory.Exists(build)) return;
+                foreach (var s in stages)
+                    foreach (string folder in Directory.GetDirectories(build, s.Folder))
+                    {
+                        string ninja = Path.Combine(folder, "ninja.log");
+                        if (!File.Exists(ninja) || File.GetLastWriteTimeUtc(ninja) < began) continue;
+                        MatchCollection steps = Regex.Matches(ReadShared(ninja), @"^\[(\d+)/(\d+)\]", RegexOptions.Multiline);
+                        if (steps.Count == 0) continue;
+                        Match last = steps[steps.Count - 1];
+                        double at = s.From + (s.To - s.From) * double.Parse(last.Groups[1].Value) / Math.Max(1, double.Parse(last.Groups[2].Value));
+                        if (at > reached) { reached = at; progress(at, s.Text); }
+                    }
+            });
+        }
+
+        void InstallTool(Tool tool, double from, double to)
+        {
+            string target = Path.Combine(portable, tool.Name), marker = Path.Combine(target, ".installed");
+            // what the engine's own script writes there, so it sees these tools as its own
+            string stamp = tool.Name == "busybox" ? tool.Sha256 + " " + string.Join(",", Applets) : tool.Sha256;
+            if (File.Exists(marker) && File.ReadAllText(marker).Trim() == stamp && File.Exists(Path.Combine(target, tool.Probe))) return;
+
+            string archive = Path.Combine(portable, "downloads", tool.File);
+            Directory.CreateDirectory(Path.GetDirectoryName(archive));
+            double unpackFrom = from + (to - from) * 0.75;
+            if (!File.Exists(archive) || Hash(archive) != tool.Sha256)
+            {
+                File.Delete(archive);
+                Download(tool.Url, archive, tool.Size, from, unpackFrom, "Downloading the build tools");
+                if (Hash(archive) != tool.Sha256)
+                {
+                    File.Delete(archive);
+                    throw new SetupError("A downloaded file (" + tool.File + ") arrived damaged and was not used. Press Try again.");
+                }
+            }
+            if (Directory.Exists(target)) Directory.Delete(target, true);
+            Directory.CreateDirectory(target);
+            if (tool.Name == "busybox")
+            {
+                File.Copy(archive, Path.Combine(target, "busybox.exe"));
+                foreach (string applet in Applets) File.Copy(archive, Path.Combine(target, applet + ".exe"));
+            }
+            else Unzip(archive, target, tool.Top, unpackFrom, to, "Unpacking the build tools");
+            // MinGit has bash under the name sh.exe only
+            if (tool.Name == "mingit") File.Copy(Path.Combine(target, @"usr\bin\sh.exe"), Path.Combine(target, @"usr\bin\bash.exe"), true);
+            File.WriteAllText(marker, stamp);
+            File.Delete(archive);
+        }
+
+        void Download(string url, string file, long size, double from, double to, string text)
+        {
+            string part = file + ".part";
+            for (int attempt = 1; ; attempt++)
+            {
+                try { DownloadOnce(url, part, size, from, to, text); break; }
+                catch (Exception e)
+                {
+                    if (!(e is WebException || e is IOException)) throw;
+                    Say("download of " + url + ", try " + attempt + ": " + e.Message);
+                    if (IsDiskFull(e)) throw new SetupError("The drive is full. Free some space and press Try again.", e);
+                    if (attempt == 5) throw new SetupError("A download from " + new Uri(url).Host + " did not work. Check your internet connection and press Try again.", e);
+                    if (cancel.WaitHandle.WaitOne(3000)) cancel.ThrowIfCancellationRequested();
+                }
+            }
+            File.Delete(file);
+            File.Move(part, file);
+        }
+
+        // Goes on where an earlier try stopped when the size is known; the checksum is checked afterwards.
+        void DownloadOnce(string url, string part, long size, double from, double to, string text)
+        {
+            cancel.ThrowIfCancellationRequested();
+            long have = size > 0 && File.Exists(part) ? new FileInfo(part).Length : 0;
+            if (size > 0 && have == size) return;
+            if (have > size) have = 0;
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.UserAgent = "ben10-setup";
+            request.Timeout = request.ReadWriteTimeout = 30000;
+            if (have > 0) request.AddRange(have);
+            using (var response = (HttpWebResponse)request.GetResponse())
+            {
+                if (response.StatusCode != HttpStatusCode.PartialContent) have = 0;
+                using (Stream input = response.GetResponseStream())
+                using (var output = new FileStream(part, have > 0 ? FileMode.Append : FileMode.Create))
+                {
+                    var buffer = new byte[1 << 17];
+                    for (int got; (got = input.Read(buffer, 0, buffer.Length)) > 0; )
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        output.Write(buffer, 0, got);
+                        have += got;
+                        if (size > 0) progress(from + (to - from) * Math.Min(1, (double)have / size), text);
+                    }
+                }
+            }
+            if (size > 0 && have < size) throw new IOException("the connection ended early");
+        }
+
+        // Unpacks the files under `top` (or all of them) into `into`.
+        void Unzip(string zip, string into, string top, double from, double to, string text)
+        {
+            string root = Path.GetFullPath(into).TrimEnd('\\') + "\\";
+            string prefix = top == "" ? "" : top + "/";
+            using (ZipArchive archive = ZipFile.OpenRead(zip))
+            {
+                int n = 0;
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if (++n % 50 == 0) progress(from + (to - from) * n / archive.Entries.Count, text);
+                    string name = entry.FullName.Replace('\\', '/');
+                    if (!name.StartsWith(prefix) || name.EndsWith("/")) continue;
+                    string path = Path.GetFullPath(root + name.Substring(prefix.Length).Replace('/', '\\'));
+                    if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new SetupError("A downloaded file is not what was expected: " + zip);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    using (Stream input = entry.Open())
+                    using (FileStream output = File.Create(path)) input.CopyTo(output);
+                }
+            }
+        }
+
+        static void Extract(string resource, string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+            using (FileStream output = File.Create(path)) input.CopyTo(output);
+        }
+
+        // Runs a program without a window, in the engine folder, with only the downloaded tools and Windows itself on the PATH.
+        void Execute(string program, string arguments, Action everySecond)
+        {
+            cancel.ThrowIfCancellationRequested();
+            Say("> " + Path.GetFileName(program) + " " + arguments);
+            var start = new ProcessStartInfo(program, arguments);
+            start.WorkingDirectory = game.Engine;
+            start.UseShellExecute = false;
+            start.CreateNoWindow = true;
+            start.RedirectStandardOutput = start.RedirectStandardError = true;
+            start.StandardOutputEncoding = start.StandardErrorEncoding = Encoding.UTF8;
+            var keep = new HashSet<string>(("SystemRoot SystemDrive windir ComSpec PATHEXT TEMP TMP USERNAME USERPROFILE APPDATA LOCALAPPDATA ProgramData " +
+                "ProgramFiles ProgramFiles(x86) ProgramW6432 CommonProgramFiles CommonProgramFiles(x86) CommonProgramW6432 ALLUSERSPROFILE PUBLIC HOMEDRIVE " +
+                "HOMEPATH OS NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE PROCESSOR_IDENTIFIER PROCESSOR_LEVEL PROCESSOR_REVISION COMPUTERNAME DriverData").Split(' '),
+                StringComparer.OrdinalIgnoreCase);
+            foreach (string name in new System.Collections.ArrayList(start.EnvironmentVariables.Keys))
+                if (!keep.Contains(name)) start.EnvironmentVariables.Remove(name);
+            var path = new List<string>();
+            foreach (string folder in new[] { @"llvm-mingw\bin", @"cmake\bin", "ninja", "python", @"mingit\cmd", @"mingit\usr\bin", "busybox" })
+                path.Add(Path.Combine(portable, folder));
+            path.Add(Environment.SystemDirectory);
+            start.EnvironmentVariables["Path"] = string.Join(";", path);
+            // `git apply` would skip every file if the game were installed somewhere inside another Git folder
+            start.EnvironmentVariables["GIT_CEILING_DIRECTORIES"] = Slashes(game.Root);
+
+            using (var job = new Job())
+            using (var process = new Process())
+            {
+                process.StartInfo = start;
+                process.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { Say(e.Data); };
+                process.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { Say(e.Data); };
+                process.Start();
+                job.Add(process);
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                while (!process.WaitForExit(1000))
+                {
+                    cancel.ThrowIfCancellationRequested();   // leaving the block closes the job, which ends everything started here
+                    if (everySecond != null) everySecond();
+                }
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                {
+                    long free = new DriveInfo(Path.GetPathRoot(game.Root)).AvailableFreeSpace;
+                    throw new SetupError(free < (200L << 20) ? "The drive is full. Free some space and press Try again."
+                        : "A step of the installation failed. Press Try again. If it keeps failing, install-log.txt in the install folder has the details.");
+                }
+            }
+        }
+
+        void Say(string line) { if (line != null) lock (log) { try { log.WriteLine(line); } catch (ObjectDisposedException) { } } }
+
+        static string ReadShared(string file)
+        {
+            try
+            {
+                using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var r = new StreamReader(f)) return r.ReadToEnd();
+            }
+            catch (IOException) { return ""; }
+        }
+
+        static string Hash(string file)
+        {
+            using (var sha = SHA256.Create())
+            using (FileStream f = File.OpenRead(file)) return BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+        }
+
+        static bool IsDiskFull(Exception e) { int code = Marshal.GetHRForException(e) & 0xFFFF; return e is IOException && (code == 112 || code == 39); }
+        static string Slashes(string path) { return path.Replace('\\', '/'); }
+        static string Quote(string text) { return "\"" + text + "\""; }   // a Windows path cannot hold a quotation mark
+    }
+
+    // A Windows job object: when it is closed, or this app ends, every program in it ends too.
+    class Job : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Limits
+        {
+            public long ProcessTime, JobTime; public uint Flags; public UIntPtr MinSet, MaxSet; public uint Active; public UIntPtr Affinity; public uint Priority, Scheduling;
+            public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes;
+            public UIntPtr ProcessMemory, JobMemory, PeakProcess, PeakJob;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr security, string name);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits limits, int size);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+        IntPtr handle;
+
+        public Job()
+        {
+            handle = CreateJobObject(IntPtr.Zero, null);
+            var limits = new Limits { Flags = 0x2000 };   // end the programs when the job is closed
+            if (!SetInformationJobObject(handle, 9, ref limits, Marshal.SizeOf(typeof(Limits)))) throw new Win32Exception();
+        }
+        public void Add(Process process) { if (!AssignProcessToJobObject(handle, process.Handle) && !process.HasExited) throw new Win32Exception(); }
+        public void Dispose() { if (handle != IntPtr.Zero) { CloseHandle(handle); handle = IntPtr.Zero; } }
+    }
+}
