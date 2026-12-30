@@ -43,6 +43,24 @@ The film loop `001CDB28` shows one picture per call of `001E3050` (`001CDC40`), 
 | ticks/s | 600 | 600 | 600 |
 | films, pictures/s | 29.6 | 29.8 | 29.9 |
 
+## Game scripts that step once per frame
+The engine clock is not the only timekeeper: the game's own scripts (data on the disc) can run a handler every frame. Two of them move something by a fixed
+amount per frame, worked out with the script constant `UPDATES_PER_SEC`, which is 30 on the disc:
+- `MGR_CameraAdjust` (camera distance, pitch, height): step = (target - current) / (seconds x `UPDATES_PER_SEC`), added every frame for that many seconds.
+- `H_Ben`, "update omni level for this frame": the Omnitrix bar.
+
+With more frames than that the camera overshoots, and the way back starts from the wrong place and overshoots further. `001FE9E8` (end of the loader for script
+constants, `001FE958`) now calls a routine in unused space at `002D3720` that sets this one constant, checked by name, to the real rate.
+
+| tree stumps, level 1 | 30 | 60 before | 120 before | 60 now | 120 now |
+|---|---|---|---|---|---|
+| camera distance on the stump (starts at 7) | 14 | 21 | 35 | 14 | 14 |
+| after leaving it | 7.2 | not measured | -77 | 7 | 7 |
+| Omnitrix bar used after about 6 s as Big Chill | 2.0 | 4.0 | 8.0 | 2.0 | 2.0 |
+
+A quick search of the scripts loaded in level 1 turned up no other camera or bar stepped this way. A frame counter in the ray blast effect (`FX_RayBlastConstant`) was not followed up, and scripts of later levels were not searched.
+A quick save (F5) made before this change still holds the old value. Memory card saves do not.
+
 ## Proper widescreen (game-patches/make-widescreen.py)
 - 2D camera 00112728: virtual screen 640x480 -> 853x480 (0011280C..). Layout reads its bounds (001128B0), so HUD goes to the real screen edges, fades/bars/backdrops still fill.
 - Films 001CDB28/001CD608: raw block uploads, no drawing. Now decoded into depth memory and drawn at 3/4 width on black (routine at 001D9890, list 001D99F0; 001D80F0 and 001E30C0 nopped = unused copy list and its sender).

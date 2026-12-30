@@ -14,7 +14,7 @@ ran on it at 30 FPS. The work here is what comes on top.
 | Wanted | Status | Where it stands |
 |---|---|---|
 | **Key rebinding** | Built into the engine, not tested here | Press F1 in the game and choose *Change keys*, or edit `keys.ini`. It covers keyboard, mouse and controllers. |
-| **Above 60 FPS** | Works at 120 FPS as far as tested | Game speed, jump height and films match the original in the first level. It averages 120 FPS from startup through the first two fights, and the slowest 1% of frames in those fights ran at 115 to 118 FPS. |
+| **Above 60 FPS** | Works at 120 FPS as far as tested | Game speed, jump height and films match the original in the first level, and so do the camera at the tree stumps and how fast the Omnitrix drains. It averages 120 FPS from startup through the first two fights, and the slowest 1% of frames in those fights ran at 115 to 118 FPS. |
 | **Proper widescreen** | Mostly done | The 3D view, HUD, menus, text and films have the right shape in 16:9. The title art and the pause background are still stretched. |
 | **Achievements** | Early test version | 9 achievements for level 1 unlock at the right moment in scripted tests. The installer does not include them yet, and they are not in RecompLauncher or RetroAchievements. |
 

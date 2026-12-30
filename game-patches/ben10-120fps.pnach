@@ -18,3 +18,18 @@ patch=1,EE,002AE740,word,00000000
 patch=1,EE,002AE744,word,DFBF0000
 patch=1,EE,002AE748,word,03E00008
 patch=1,EE,002AE74C,word,27BD0010
+// game scripts step camera moves and the Omnitrix bar once per frame and divide by the constant UPDATES_PER_SEC, 30 on the disc.
+// Its loader calls the routine below, which sets that one constant to 120 (checked by name)
+patch=1,EE,001FE9E8,word,0C0B4DC8
+patch=1,EE,002D3720,word,8E420008
+patch=1,EE,002D3724,word,3C034144
+patch=1,EE,002D3728,word,34635055
+patch=1,EE,002D372C,word,14430006
+patch=1,EE,002D3730,word,8E42000C
+patch=1,EE,002D3734,word,3C035F53
+patch=1,EE,002D3738,word,34634554
+patch=1,EE,002D373C,word,14430002
+patch=1,EE,002D3740,word,3C0242F0
+patch=1,EE,002D3744,word,AE420044
+patch=1,EE,002D3748,word,08041086
+patch=1,EE,002D374C,word,00000000
