@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Ben 10: Alien Force for PC (unofficial)")]
 [assembly: AssemblyProduct("Ben 10: Alien Force for PC (unofficial)")]
-[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.2.1.0")]
 
 namespace Ben10
 {
@@ -143,11 +143,9 @@ namespace Ben10
             if (iso.Text == "") return "Choose your disc image first.";
             string wrong = Disc.Problem(iso.Text);
             if (wrong != null) return wrong;
-            // the build goes through Unix tools and CMake, which trip over some characters in a path, such as an apostrophe
-            if (!Regex.IsMatch(folder.Text, @"^[A-Za-z]:\\[A-Za-z0-9 ._()\\-]*$"))
-                return "The install folder's path may only have English letters, numbers, spaces and . _ - ( ) in it. " + DefaultFolder + " works.";
-            // the build tools have long file names inside, and Windows stops at 260 letters
-            if (folder.Text.Length > 80) return "The install folder's path is too long. Choose one closer to the top of the drive, such as " + DefaultFolder;
+            // Beyond this, files in the game's folder would pass the 260 letters that File Explorer can handle
+            if (folder.Text.Length > 144) return "The install folder's path is too long (" + folder.Text.Length + " letters, and 144 is the most). Choose a shorter one.";
+            if (!Regex.IsMatch(folder.Text, @"^[A-Za-z]:\\")) return "Choose a folder on a drive of this PC.";
             if (Environment.OSVersion.Platform != PlatformID.Win32NT || !Environment.Is64BitOperatingSystem || WindowsBuild() < 18362)
                 return "This needs a 64-bit Windows 10 (version 1903 or later) or Windows 11.";
             try
@@ -173,7 +171,7 @@ namespace Ben10
             problem.Text = WhatIsMissing() ?? "";
             if (problem.Text != "") return;
             game = new Game(folder.Text);
-            if (game.Installed) { ShowReady(); return; }
+            if (game.Installed && Installer.UpToDate(game)) { ShowReady(); return; }
 
             stage.Text = "Starting"; percent.Text = ""; bar.Value = 0; cancelButton.Enabled = true;
             Show(working);
@@ -215,6 +213,8 @@ namespace Ben10
                 Show(setup);
                 return;
             }
+            try { game.TakeSavesFrom(new Game(DefaultFolder)); }
+            catch (Exception e) { MessageBox.Show(this, "The game is installed, but your saves from " + DefaultFolder + " could not be copied: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); }
             try
             {
                 string app = Path.Combine(game.Root, Game.AppFile);
@@ -260,9 +260,11 @@ namespace Ben10
             }
             play.Enabled = false; play.Text = "Playing";
             Process process;
-            try { process = game.Play(); }
+            ShortDrive drive = null;
+            try { drive = new ShortDrive(game.Root); process = game.Play(drive); }
             catch (Exception e)
             {
+                if (drive != null) drive.Dispose();
                 play.Enabled = true; play.Text = "Play";
                 MessageBox.Show(this, "The game could not be started: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
@@ -272,6 +274,7 @@ namespace Ben10
             process.Exited += delegate
             {
                 int code = process.ExitCode;
+                drive.Dispose();   // when this window is closed first, the letter stays until the next sign-out: the game still needs it
                 try { BeginInvoke((Action)delegate { Played(code); }); } catch (InvalidOperationException) { }   // the window was closed meanwhile
             };
         }
@@ -291,13 +294,9 @@ namespace Ben10
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var window = new Window();
-            // Started from its installed place, or downloaded again: straight to Play
-            foreach (string place in new[] { Path.GetDirectoryName(Application.ExecutablePath), DefaultFolder })
-            {
-                var found = new Game(place);
-                if (window.game == null && found.Installed) window.game = found;
-            }
-            if (window.game != null) window.ShowReady(); else window.Show(window.setup);
+            // Started from the folder of an installed game: straight to Play. A downloaded copy always offers to install, also to update or to use another folder.
+            var here = new Game(Path.GetDirectoryName(Application.ExecutablePath));
+            if (here.Installed) { window.game = here; window.ShowReady(); } else window.Show(window.setup);
             Application.Run(window);
         }
     }

@@ -52,6 +52,9 @@ Good to know:
 - Set your monitor to 120 Hz in Windows, or half of the frames are never shown.
 - The game draws at 3x resolution with PCSX2's renderer on Direct3D 12. If your graphics card struggles, lower the resolution in the F1 menu.
 - If your disc image is on another drive than the game, keep it there: the game reads it while you play.
+- A new version: download the app again, choose the same folder and press **Install**. It updates the game and keeps your saves.
+- Another folder: install again there. Saves from `C:\Games\Ben 10 Alien Force` are copied over; from anywhere else, copy
+  `engine\games\ben10-120-wide\ben10.ps2` yourself. Then delete the old folder.
 - To remove the game, delete its folder (*Open folder* in the app shows it) and the shortcut. Your saves are in there too, in
   `engine\games\ben10-120-wide`.
 

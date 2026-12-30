@@ -103,6 +103,17 @@ namespace Ben10
         // written last, so it is only there when everything before it worked
         public bool Installed { get { return File.Exists(DiscNote) && File.Exists(Runner); } }
 
+        public string Card { get { return Path.Combine(Folder, "ben10.ps2"); } }
+
+        // The game's own saves and the key settings of another copy, for a player who installs it again in another folder.
+        public void TakeSavesFrom(Game other)
+        {
+            if (string.Equals(other.Root.TrimEnd('\\'), Root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) || File.Exists(Card) || !File.Exists(other.Card)) return;
+            File.Copy(other.Card, Card);
+            string keys = Path.Combine(other.Folder, "keys.ini");
+            if (File.Exists(keys)) File.Copy(keys, Path.Combine(Folder, "keys.ini"), true);
+        }
+
         public void SetDisc(string iso) { File.WriteAllText(DiscNote, iso, new UTF8Encoding(false)); }
 
         // On the same drive the build links the disc image into the game's folder; on another drive the game reads the player's file.
@@ -116,17 +127,55 @@ namespace Ben10
             }
         }
 
-        public Process Play()
+        // `drive` is the short name for the game's folder, see ShortDrive.
+        public Process Play(ShortDrive drive)
         {
+            Game work = new Game(drive.Path);
             string disc = DiscPath.StartsWith(Engine, StringComparison.OrdinalIgnoreCase) ? "games/" + Name + "/disc.iso" : DiscPath;
             string g = "games/" + Name;
-            var start = new ProcessStartInfo(Runner,
+            var start = new ProcessStartInfo(work.Runner,
                 g + "/patched/SLUS_218.15 --disc \"" + disc + "\" --window --game-dir " + g + " --memcard " + g + "/ben10.ps2" +
                 " --widescreen --refresh 120 --patches " + g + "/patches.txt");
-            start.WorkingDirectory = Engine;
+            start.WorkingDirectory = work.Engine;
             start.UseShellExecute = false;
             start.EnvironmentVariables["PS2_GS_API"] = "d3d12";
             return Process.Start(start);
+        }
+    }
+
+    // The build tools stop working when a path passes 260 letters, and some stumble over characters such as an apostrophe. A folder that is
+    // long or has such characters gets a spare drive letter for as long as it is used, so that every tool sees X:\engine\... instead.
+    // Windows keeps the letter for this user only, without administrator rights, and forgets it at the next sign-out at the latest.
+    class ShortDrive : IDisposable
+    {
+        const uint Remove = 2, ExactMatch = 4, NoBroadcast = 8;
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool DefineDosDevice(uint flags, string device, string target);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDevice(string device, StringBuilder target, int size);
+
+        readonly string folder;
+        string letter;   // "X:", or null when the folder is used as it is
+        public string Path { get { return letter == null ? folder : letter + "\\"; } }
+        public bool Used { get { return letter != null; } }
+
+        public ShortDrive(string folder)
+        {
+            this.folder = System.IO.Path.GetFullPath(folder).TrimEnd('\\');
+            if (this.folder.Length <= 80 && Regex.IsMatch(this.folder, @"^[A-Za-z]:\\[A-Za-z0-9 ._()\\-]+$")) return;
+            string taken = string.Join("", Environment.GetLogicalDrives()).ToUpperInvariant();
+            for (char c = 'Z'; c > 'C'; c--)
+            {
+                if (taken.IndexOf(c) >= 0 || QueryDosDevice(c + ":", new StringBuilder(1024), 1024) != 0) continue;
+                if (!DefineDosDevice(NoBroadcast, c + ":", this.folder)) continue;
+                letter = c + ":";
+                return;
+            }
+            throw new SetupError("This folder's path is long or has special characters, which needs a free drive letter, and there is none.");
+        }
+
+        public void Dispose()
+        {
+            if (letter != null) DefineDosDevice(Remove | ExactMatch | NoBroadcast, letter, folder);
+            letter = null;
         }
     }
 
@@ -155,17 +204,42 @@ namespace Ben10
         // MinGit lacks these small commands; BusyBox is all of them, told apart by its file name
         static readonly string[] Applets = { "ln", "realpath", "sha256sum", "sha1sum", "md5sum", "cksum", "sleep", "tee", "stat", "seq", "nproc" };
 
-        readonly Game game;
-        readonly string iso, portable;
+        readonly Game game;   // the folder as the player knows it
+        Game work;            // the same folder under its short name
+        readonly string iso;
+        string portable;
         readonly CancellationToken cancel;
         readonly Action<double, string> progress;   // 0 to 1, and what is happening
         StreamWriter log;
+        static readonly string[] EnginePatches = { "refresh-120.patch", "faster.patch" };
+        static readonly string[] GamePatches = { "ben10-120fps.pnach", "ben10-widescreen-2d.pnach", "settings-fast.ini" };
+
+        // Whether an installed game was built with the changes this version of the app brings. If not, installing again updates it and keeps the saves.
+        public static bool UpToDate(Game game)
+        {
+            foreach (string[] names in new[] { EnginePatches, GamePatches })
+                foreach (string name in names)
+                {
+                    string file = Path.Combine(game.Root, "patches", name);
+                    if (!File.Exists(file) || !Same(File.ReadAllBytes(file), Resource(name))) return false;
+                }
+            return true;
+        }
+        static bool Same(byte[] a, byte[] b) { return a.Length == b.Length && Convert.ToBase64String(a) == Convert.ToBase64String(b); }
+
+        // What the engine's source files were last made from
+        static string EngineStamp()
+        {
+            var all = new List<byte>();
+            foreach (string name in EnginePatches) all.AddRange(Resource(name));
+            using (var sha = SHA256.Create()) return Commit + " " + BitConverter.ToString(sha.ComputeHash(all.ToArray())).Replace("-", "");
+        }
+
         public string LogPath { get { return Path.Combine(game.Root, "install-log.txt"); } }
 
         public Installer(Game game, string iso, CancellationToken cancel, Action<double, string> progress)
         {
             this.game = game; this.iso = Path.GetFullPath(iso); this.cancel = cancel; this.progress = progress;
-            portable = Path.Combine(game.Engine, "tools", "portable");
         }
 
         public void Run()
@@ -174,7 +248,18 @@ namespace Ben10
             using (log = new StreamWriter(LogPath, false, new UTF8Encoding(false)))
             {
                 log.AutoFlush = true;
-                try { Steps(); }
+                try
+                {
+                    using (var drive = new ShortDrive(game.Root))
+                    {
+                        work = new Game(drive.Path);
+                        portable = Path.Combine(work.Engine, "tools", "portable");
+                        if (drive.Used) Say(drive.Path + " stands for " + game.Root);
+                        Steps();
+                        if (drive.Used) DropDeepFiles();
+                    }
+                    game.SetDisc(iso);
+                }
                 catch (Exception e) { lock (log) log.WriteLine(e); throw; }
             }
         }
@@ -182,16 +267,19 @@ namespace Ben10
         void Steps()
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            string patched = Path.Combine(game.Engine, ".ben10-patched");
+            string patched = Path.Combine(work.Engine, ".ben10-patched");
             progress(0, "Downloading the engine");
             // Without the marker the source files are laid out afresh, so a stopped install never leaves half-patched ones
-            bool fresh = !File.Exists(patched);
+            bool fresh = !File.Exists(patched) || File.ReadAllText(patched) != EngineStamp();
+            File.Delete(Path.Combine(work.Root, "disc-image.txt"));   // not installed until the end is reached
             if (fresh)
             {
-                string zip = Path.Combine(game.Root, "engine.zip");
+                Directory.CreateDirectory(work.Engine);
+                File.Delete(patched);
+                string zip = Path.Combine(work.Root, "engine.zip");
                 File.Delete(zip);
                 Download(EngineUrl, zip, 0, 0, 0.01, "Downloading the engine");
-                Unzip(zip, game.Engine, "ps2-native-recomp-" + Commit, 0.01, 0.02, "Unpacking the engine");
+                Unzip(zip, work.Engine, "ps2-native-recomp-" + Commit, 0.01, 0.02, "Unpacking the engine");
                 File.Delete(zip);
             }
 
@@ -203,29 +291,45 @@ namespace Ben10
                 done += t.Size;
             }
 
-            string patches = Path.Combine(game.Root, "patches");
-            foreach (string name in new[] { "refresh-120.patch", "faster.patch", "ben10-120fps.pnach", "ben10-widescreen-2d.pnach", "settings-fast.ini" })
-                Extract(name, Path.Combine(patches, name));
+            string patches = Path.Combine(work.Root, "patches");
+            Directory.CreateDirectory(patches);
+            foreach (string[] names in new[] { EnginePatches, GamePatches })
+                foreach (string name in names) File.WriteAllBytes(Path.Combine(patches, name), Resource(name));
             if (fresh)
             {
                 progress(0.35, "Applying the 120 FPS and speed changes");
                 Execute(Path.Combine(portable, @"mingit\cmd\git.exe"), "apply " + Quote(Path.Combine(patches, "refresh-120.patch")) + " " + Quote(Path.Combine(patches, "faster.patch")), null);
-                File.WriteAllText(patched, Commit);
+                File.WriteAllText(patched, EngineStamp());
             }
 
             progress(0.36, "Downloading the widescreen patch");
-            string community = Path.Combine(game.Engine, "isos", "patches", "SLUS-21815_DB2DE310.pnach");
+            string community = Path.Combine(work.Engine, "isos", "patches", "SLUS-21815_DB2DE310.pnach");
             if (!File.Exists(community))
                 Execute(Path.Combine(portable, @"python\python.exe"), "-I -X utf8 scripts/pnach.py fetch " + Quote(iso) + " --out isos/patches", null);
             if (!File.Exists(community)) throw new SetupError("The widescreen patch could not be downloaded.");
 
             Build(patches, community);
 
-            string settings = Path.Combine(game.Folder, "keys.ini");
+            string settings = Path.Combine(work.Folder, "keys.ini");
             if (!File.Exists(settings)) File.Copy(Path.Combine(patches, "settings-fast.ini"), settings);
-            if (!File.Exists(game.Runner)) throw new SetupError("The build ended without making the game.");
+            if (!File.Exists(work.Runner)) throw new SetupError("The build ended without making the game.");
             progress(0.99, "Finishing");
-            game.SetDisc(iso);
+        }
+
+        // In a long folder these would leave paths of more than 260 letters behind, which File Explorer cannot delete. The build is done with them.
+        void DropDeepFiles()
+        {
+            foreach (string folder in Directory.GetDirectories(Path.Combine(work.Engine, "build"), "renderer-native-*"))
+            {
+                string objects = Path.Combine(folder, "CMakeFiles");
+                if (Directory.Exists(objects)) Directory.Delete(objects, true);
+            }
+        }
+
+        // Manuals, the debugger's Python and libraries for other processors: not needed here, and the longest paths in the build tools
+        static bool Unneeded(string name)
+        {
+            return Regex.IsMatch(name, "^(cmake-[^/]+/(doc|share/cmake-[^/]+/Help)|llvm-mingw-[^/]+/(python|armv7-w64-mingw32|aarch64-w64-mingw32|i686-w64-mingw32))/");
         }
 
         void Build(string patches, string community)
@@ -241,7 +345,7 @@ namespace Ben10
                 new { Folder = "renderer-native-*", From = 0.60, To = 0.80, Text = "Building the graphics" },
                 new { Folder = "native-" + Game.Name, From = 0.80, To = 0.98, Text = "Building the game" },
             };
-            string build = Path.Combine(game.Engine, "build");
+            string build = Path.Combine(work.Engine, "build");
             DateTime began = DateTime.UtcNow;
             double reached = 0.37;
             Execute(Path.Combine(portable, @"mingit\usr\bin\bash.exe"), arguments, delegate
@@ -357,7 +461,7 @@ namespace Ben10
                     cancel.ThrowIfCancellationRequested();
                     if (++n % 50 == 0) progress(from + (to - from) * n / archive.Entries.Count, text);
                     string name = entry.FullName.Replace('\\', '/');
-                    if (!name.StartsWith(prefix) || name.EndsWith("/")) continue;
+                    if (!name.StartsWith(prefix) || name.EndsWith("/") || Unneeded(name)) continue;
                     string path = Path.GetFullPath(root + name.Substring(prefix.Length).Replace('/', '\\'));
                     if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new SetupError("A downloaded file is not what was expected: " + zip);
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -367,11 +471,10 @@ namespace Ben10
             }
         }
 
-        static void Extract(string resource, string path)
+        static byte[] Resource(string name)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
-            using (FileStream output = File.Create(path)) input.CopyTo(output);
+            using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (var output = new MemoryStream()) { input.CopyTo(output); return output.ToArray(); }
         }
 
         // Runs a program without a window, in the engine folder, with only the downloaded tools and Windows itself on the PATH.
@@ -380,7 +483,7 @@ namespace Ben10
             cancel.ThrowIfCancellationRequested();
             Say("> " + Path.GetFileName(program) + " " + arguments);
             var start = new ProcessStartInfo(program, arguments);
-            start.WorkingDirectory = game.Engine;
+            start.WorkingDirectory = work.Engine;
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
             start.RedirectStandardOutput = start.RedirectStandardError = true;
@@ -397,7 +500,7 @@ namespace Ben10
             path.Add(Environment.SystemDirectory);
             start.EnvironmentVariables["Path"] = string.Join(";", path);
             // `git apply` would skip every file if the game were installed somewhere inside another Git folder
-            start.EnvironmentVariables["GIT_CEILING_DIRECTORIES"] = Slashes(game.Root);
+            start.EnvironmentVariables["GIT_CEILING_DIRECTORIES"] = Slashes(work.Root);
 
             using (var job = new Job())
             using (var process = new Process())
@@ -417,7 +520,7 @@ namespace Ben10
                 process.WaitForExit();
                 if (process.ExitCode != 0)
                 {
-                    long free = new DriveInfo(Path.GetPathRoot(game.Root)).AvailableFreeSpace;
+                    long free = new DriveInfo(Path.GetPathRoot(work.Root)).AvailableFreeSpace;
                     throw new SetupError(free < (200L << 20) ? "The drive is full. Free some space and press Try again."
                         : "A step of the installation failed. Press Try again. If it keeps failing, install-log.txt in the install folder has the details.");
                 }
