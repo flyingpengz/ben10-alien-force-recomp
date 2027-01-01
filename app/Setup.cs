@@ -40,13 +40,14 @@ namespace Ben10
         public static string Problem(string path)
         {
             if (!File.Exists(path)) return "That file is not there any more.";
+            if (Packed(path)) return null;
             try
             {
                 using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
                     byte[] volume = Read(f, 16L * Sector, Sector);
                     if (volume == null || Encoding.ASCII.GetString(volume, 1, 5) != "CD001")
-                        return "This is not a disc image in the .iso format.";
+                        return "This is not a disc image in the .iso or .chd format.";
                     // the root folder: its first sector and its length are in the volume descriptor
                     long at = BitConverter.ToUInt32(volume, 156 + 2);
                     int length = (int)Math.Min(BitConverter.ToUInt32(volume, 156 + 10), 1u << 20);
@@ -75,6 +76,21 @@ namespace Ben10
             catch (UnauthorizedAccessException) { return "Windows does not allow reading that file."; }
         }
 
+        // A .chd is compressed: which game it holds shows once the installation has unpacked it.
+        public static bool Packed(string path)
+        {
+            try
+            {
+                using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    byte[] start = Read(f, 0, 8);
+                    return start != null && Encoding.ASCII.GetString(start) == "MComprHD";
+                }
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
         static byte[] Read(FileStream f, long at, int length)
         {
             var data = new byte[length];
@@ -89,6 +105,9 @@ namespace Ben10
         }
     }
 
+    // The disc image is not the right game. Its text is meant for the player too.
+    class WrongDisc : SetupError { public WrongDisc(string message) : base(message) { } }
+
     // The installed game: where its files are and how it is started.
     class Game
     {
@@ -99,6 +118,7 @@ namespace Ben10
         public string Engine { get { return Path.Combine(Root, "engine"); } }
         public string Folder { get { return Path.Combine(Engine, "games", Name); } }
         public string Runner { get { return Path.Combine(Engine, "build", "native-" + Name, "ps2run.exe"); } }
+        public string LinkedDisc { get { return Path.Combine(Folder, "disc.iso"); } }
         string DiscNote { get { return Path.Combine(Root, "disc-image.txt"); } }
         // written last, so it is only there when everything before it worked
         public bool Installed { get { return File.Exists(DiscNote) && File.Exists(Runner); } }
@@ -121,20 +141,19 @@ namespace Ben10
         {
             get
             {
-                string linked = Path.Combine(Folder, "disc.iso");
-                if (File.Exists(linked)) return linked;
+                if (File.Exists(LinkedDisc)) return LinkedDisc;
                 return File.Exists(DiscNote) ? File.ReadAllText(DiscNote).Trim() : "";
             }
         }
 
         // `drive` is the short name for the game's folder, see ShortDrive.
-        public Process Play(ShortDrive drive)
+        public Process Play(ShortDrive drive, bool fullScreen = false)
         {
             Game work = new Game(drive.Path);
             string disc = DiscPath.StartsWith(Engine, StringComparison.OrdinalIgnoreCase) ? "games/" + Name + "/disc.iso" : DiscPath;
             string g = "games/" + Name;
             var start = new ProcessStartInfo(work.Runner,
-                g + "/patched/SLUS_218.15 --disc \"" + disc + "\" --window --game-dir " + g + " --memcard " + g + "/ben10.ps2" +
+                g + "/patched/SLUS_218.15 --disc \"" + disc + "\" " + (fullScreen ? "--fullscreen" : "--window") + " --game-dir " + g + " --memcard " + g + "/ben10.ps2" +
                 " --widescreen --refresh 120 --patches " + g + "/patches.txt");
             start.WorkingDirectory = work.Engine;
             start.UseShellExecute = false;
@@ -161,6 +180,13 @@ namespace Ben10
         {
             this.folder = System.IO.Path.GetFullPath(folder).TrimEnd('\\');
             if (this.folder.Length <= 80 && Regex.IsMatch(this.folder, @"^[A-Za-z]:\\[A-Za-z0-9 ._()\\-]+$")) return;
+            for (char c = 'Z'; c > 'C'; c--)   // left behind by a run that was ended from outside
+            {
+                var target = new StringBuilder(1024);
+                if (QueryDosDevice(c + ":", target, target.Capacity) == 0 || !string.Equals(target.ToString(), @"\??\" + this.folder, StringComparison.OrdinalIgnoreCase)) continue;
+                letter = c + ":";
+                return;
+            }
             string taken = string.Join("", Environment.GetLogicalDrives()).ToUpperInvariant();
             for (char c = 'Z'; c > 'C'; c--)
             {
@@ -184,7 +210,8 @@ namespace Ben10
         // The engine version the patches were made for
         const string Commit = "8e7b63b14a41a3b0996bb54e551362510e2cef4e";
         const string EngineUrl = "https://github.com/exoteric33/ps2-native-recomp/archive/" + Commit + ".zip";
-        public const long NeededBytes = 4L << 30;
+        // Free space for a new installation; an unpacked .chd stays in the game's folder
+        public static long NeededBytes(string iso) { return (Disc.Packed(iso) ? 8L : 4L) << 30; }
 
         // The same files, with the same checksums, as the engine's own scripts/portable.ps1
         static readonly Tool[] Tools = {
@@ -201,12 +228,24 @@ namespace Ben10
             new Tool { Name = "llvm-mingw", Url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20260908/llvm-mingw-20260908-ucrt-x86_64.zip",
                 Sha256 = "1bcf74d06b724aeecaa6412ca85f5b26fb1da770e7cdcefa9263c9c5c3ad34b6", Size = 190677197, Top = "llvm-mingw-20260908-ucrt-x86_64", Probe = @"bin\clang++.exe" },
         };
+        // Libraries that the engine's setup downloads, with the checksums from its scripts. It takes them from its downloads folder when they are there.
+        static readonly Tool[] Libraries = {
+            new Tool { Name = "sdl2", Url = "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.zip",
+                Sha256 = "f15cff5fca62ec9381a016ef1d42a95c638cd72d2f226ba5781c76fe43dbd1ac", Size = 14260563 },
+            new Tool { Name = "wgpu-native", Url = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-windows-x86_64-gnu-release.zip",
+                Sha256 = "d471e3614733c1d4ddd61bfd19868356477d0d37bf531bf8c6cb64a7f579bd2a", Size = 15532029 },
+        };
+        // The portable download brings the engine, the tools and the libraries in this folder next to the app, so they are not downloaded.
+        static readonly string Bundle = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "bundle");
+        const string EngineFile = "ps2-native-recomp-" + Commit + ".zip";
+        static string Bundled(string file) { string path = Path.Combine(Bundle, file); return File.Exists(path) ? path : null; }
+
         // MinGit lacks these small commands; BusyBox is all of them, told apart by its file name
         static readonly string[] Applets = { "ln", "realpath", "sha256sum", "sha1sum", "md5sum", "cksum", "sleep", "tee", "stat", "seq", "nproc" };
 
         readonly Game game;   // the folder as the player knows it
         Game work;            // the same folder under its short name
-        readonly string iso;
+        string iso;
         string portable;
         readonly CancellationToken cancel;
         readonly Action<double, string> progress;   // 0 to 1, and what is happening
@@ -217,6 +256,8 @@ namespace Ben10
         // Whether an installed game was built with the changes this version of the app brings. If not, installing again updates it and keeps the saves.
         public static bool UpToDate(Game game)
         {
+            string patched = Path.Combine(game.Engine, ".ben10-patched");
+            if (!File.Exists(patched) || File.ReadAllText(patched) != EngineStamp()) return false;
             foreach (string[] names in new[] { EnginePatches, GamePatches })
                 foreach (string name in names)
                 {
@@ -258,7 +299,7 @@ namespace Ben10
                         Steps();
                         if (drive.Used) DropDeepFiles();
                     }
-                    game.SetDisc(iso);
+                    game.SetDisc(File.Exists(game.LinkedDisc) ? game.LinkedDisc : iso);
                 }
                 catch (Exception e) { lock (log) log.WriteLine(e); throw; }
             }
@@ -268,7 +309,7 @@ namespace Ben10
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             string patched = Path.Combine(work.Engine, ".ben10-patched");
-            progress(0, "Downloading the engine");
+            progress(0, "Getting ready");
             // Without the marker the source files are laid out afresh, so a stopped install never leaves half-patched ones
             bool fresh = !File.Exists(patched) || File.ReadAllText(patched) != EngineStamp();
             File.Delete(Path.Combine(work.Root, "disc-image.txt"));   // not installed until the end is reached
@@ -276,11 +317,14 @@ namespace Ben10
             {
                 Directory.CreateDirectory(work.Engine);
                 File.Delete(patched);
-                string zip = Path.Combine(work.Root, "engine.zip");
-                File.Delete(zip);
-                Download(EngineUrl, zip, 0, 0, 0.01, "Downloading the engine");
+                string bundled = Bundled(EngineFile), zip = bundled ?? Path.Combine(work.Root, "engine.zip");
+                if (bundled == null)
+                {
+                    File.Delete(zip);
+                    Download(EngineUrl, zip, 0, 0, 0.01, "Downloading the engine");
+                }
                 Unzip(zip, work.Engine, "ps2-native-recomp-" + Commit, 0.01, 0.02, "Unpacking the engine");
-                File.Delete(zip);
+                if (bundled == null) File.Delete(zip);
             }
 
             long total = 0, done = 0;
@@ -289,6 +333,14 @@ namespace Ben10
             {
                 InstallTool(t, 0.02 + 0.33 * done / total, 0.02 + 0.33 * (done + t.Size) / total);
                 done += t.Size;
+            }
+
+            foreach (Tool t in Libraries)
+            {
+                string bundled = Bundled(t.File), wanted = Path.Combine(work.Engine, "downloads", t.File);
+                if (bundled == null || File.Exists(wanted)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(wanted));
+                File.Copy(bundled, wanted);
             }
 
             string patches = Path.Combine(work.Root, "patches");
@@ -302,7 +354,9 @@ namespace Ben10
                 File.WriteAllText(patched, EngineStamp());
             }
 
-            progress(0.36, "Downloading the widescreen patch");
+            if (Disc.Packed(iso)) UnpackDisc();
+
+            progress(0.40, "Downloading the widescreen patch");
             string community = Path.Combine(work.Engine, "isos", "patches", "SLUS-21815_DB2DE310.pnach");
             if (!File.Exists(community))
                 Execute(Path.Combine(portable, @"python\python.exe"), "-I -X utf8 scripts/pnach.py fetch " + Quote(iso) + " --out isos/patches", null);
@@ -314,6 +368,53 @@ namespace Ben10
             if (!File.Exists(settings)) File.Copy(Path.Combine(patches, "settings-fast.ini"), settings);
             if (!File.Exists(work.Runner)) throw new SetupError("The build ended without making the game.");
             progress(0.99, "Finishing");
+        }
+
+        // Makes an .iso of a .chd in the game's folder, where the build and the game look for it first.
+        void UnpackDisc()
+        {
+            if (!File.Exists(work.LinkedDisc) || Disc.Problem(work.LinkedDisc) != null)
+            {
+                string bash = Path.Combine(portable, @"mingit\usr\bin\bash.exe"), tools = Path.Combine(work.Engine, @"build\tools");
+                progress(0.36, "Preparing to unpack your disc image");
+                // The engine's own setup, which the build would run later. It makes the fast unpacker possible.
+                if (!File.Exists(Path.Combine(tools, "chdunpack.exe")))
+                {
+                    Execute(bash, "scripts/setup.sh --native-only", null);
+                    Execute(Path.Combine(portable, @"ninja\ninja.exe"), "-C " + Quote(Slashes(tools)) + " chdunpack", null);
+                }
+                Directory.CreateDirectory(work.Folder);
+                File.Delete(work.LinkedDisc);
+                heard = delegate(string line)
+                {
+                    Match at = Regex.Match(line, @"^Unpacking the \.chd disc image: +(\d+) ?%");
+                    if (at.Success) progress(0.36 + 0.04 * int.Parse(at.Groups[1].Value) / 100, "Unpacking your disc image");
+                };
+                try { Execute(Path.Combine(portable, @"python\python.exe"), "-I -X utf8 scripts/chd.py iso " + Quote(iso) + " " + Quote(work.LinkedDisc), null); }
+                finally { heard = null; }
+                string wrong = Disc.Problem(work.LinkedDisc);
+                if (wrong != null) { File.Delete(work.LinkedDisc); throw new WrongDisc(wrong); }
+            }
+            iso = work.LinkedDisc;
+        }
+
+        // Puts everything the portable download brings into a folder: run with --bundle when a release is made.
+        public static void MakeBundle(string folder)
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            Directory.CreateDirectory(folder);
+            var maker = new Installer(new Game(folder), folder, CancellationToken.None, delegate { });
+            using (maker.log = new StreamWriter(Stream.Null))
+            {
+                maker.Download(EngineUrl, Path.Combine(folder, EngineFile), 0, 0, 1, "");
+                foreach (Tool[] list in new[] { Tools, Libraries })
+                    foreach (Tool t in list)
+                    {
+                        string file = Path.Combine(folder, t.File);
+                        maker.Download(t.Url, file, t.Size, 0, 1, "");
+                        if (Hash(file) != t.Sha256) throw new SetupError(t.File + " does not have the expected checksum.");
+                    }
+            }
         }
 
         // In a long folder these would leave paths of more than 260 letters behind, which File Explorer cannot delete. The build is done with them.
@@ -334,7 +435,7 @@ namespace Ben10
 
         void Build(string patches, string community)
         {
-            progress(0.37, "Getting ready to build");
+            progress(0.41, "Getting ready to build");
             string arguments = "scripts/port.sh " + Game.Name + " " + Quote(Slashes(iso)) + " --native-only --no-explore" +
                 " --pnach " + Quote(Slashes(Path.Combine(patches, "ben10-120fps.pnach"))) +
                 " --pnach " + Quote(Slashes(Path.Combine(patches, "ben10-widescreen-2d.pnach"))) +
@@ -347,7 +448,7 @@ namespace Ben10
             };
             string build = Path.Combine(work.Engine, "build");
             DateTime began = DateTime.UtcNow;
-            double reached = 0.37;
+            double reached = 0.41;
             Execute(Path.Combine(portable, @"mingit\usr\bin\bash.exe"), arguments, delegate
             {
                 if (!Directory.Exists(build)) return;
@@ -372,7 +473,8 @@ namespace Ben10
             string stamp = tool.Name == "busybox" ? tool.Sha256 + " " + string.Join(",", Applets) : tool.Sha256;
             if (File.Exists(marker) && File.ReadAllText(marker).Trim() == stamp && File.Exists(Path.Combine(target, tool.Probe))) return;
 
-            string archive = Path.Combine(portable, "downloads", tool.File);
+            string bundled = Bundled(tool.File), archive = bundled ?? Path.Combine(portable, "downloads", tool.File);
+            if (bundled != null && Hash(bundled) != tool.Sha256) throw new SetupError("A file of the download (" + tool.File + ") is damaged. Install the app again.");
             Directory.CreateDirectory(Path.GetDirectoryName(archive));
             double unpackFrom = from + (to - from) * 0.75;
             if (!File.Exists(archive) || Hash(archive) != tool.Sha256)
@@ -396,7 +498,7 @@ namespace Ben10
             // MinGit has bash under the name sh.exe only
             if (tool.Name == "mingit") File.Copy(Path.Combine(target, @"usr\bin\sh.exe"), Path.Combine(target, @"usr\bin\bash.exe"), true);
             File.WriteAllText(marker, stamp);
-            File.Delete(archive);
+            if (bundled == null) File.Delete(archive);
         }
 
         void Download(string url, string file, long size, double from, double to, string text)
@@ -527,7 +629,14 @@ namespace Ben10
             }
         }
 
-        void Say(string line) { if (line != null) lock (log) { try { log.WriteLine(line); } catch (ObjectDisposedException) { } } }
+        Action<string> heard;   // gets every line a program prints, while it is set
+        void Say(string line)
+        {
+            if (line == null) return;
+            lock (log) { try { log.WriteLine(line); } catch (ObjectDisposedException) { } }
+            Action<string> listener = heard;
+            if (listener != null) listener(line);
+        }
 
         static string ReadShared(string file)
         {

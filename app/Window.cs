@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Ben 10: Alien Force for PC (unofficial)")]
 [assembly: AssemblyProduct("Ben 10: Alien Force for PC (unofficial)")]
-[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
 
 namespace Ben10
 {
@@ -46,7 +46,7 @@ namespace Ben10
 
             // 1. Choose
             Put(setup, Title("Install Ben 10: Alien Force"), 30, 22, 540, 36);
-            Put(setup, Note("You need a disc image (.iso) made from your own copy of the US PS2 version. The app downloads the rest, about 380 MB, and builds the game on your PC."), 30, 62, 540, 44);
+            Put(setup, Note("You need a disc image (.iso or .chd) made from your own copy of the US PS2 version. The app gets the rest, about 380 MB, and builds the game on your PC."), 30, 62, 540, 44);
             Put(setup, Caption("Your disc image"), 30, 118, 300, 22);
             Put(setup, iso, 30, 142, 420, 28); Put(setup, Small("Browse...", PickIso), 460, 141, 110, 29);
             Put(setup, Caption("Install to"), 30, 182, 300, 22);
@@ -122,7 +122,7 @@ namespace Ben10
         // The chosen file, or null. A wrong disc image is refused here, before anything is downloaded.
         string AskForIso()
         {
-            using (var d = new OpenFileDialog { Title = "Choose your Ben 10: Alien Force disc image", Filter = "Disc image (*.iso)|*.iso" })
+            using (var d = new OpenFileDialog { Title = "Choose your Ben 10: Alien Force disc image", Filter = "Disc image (*.iso, *.chd)|*.iso;*.chd" })
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return null;
                 string wrong = Disc.Problem(d.FileName);
@@ -153,8 +153,8 @@ namespace Ben10
                 Directory.CreateDirectory(folder.Text);
                 string probe = Path.Combine(folder.Text, "write-test.tmp");
                 File.WriteAllText(probe, ""); File.Delete(probe);
-                if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder.Text))).AvailableFreeSpace < Installer.NeededBytes)
-                    return "That drive needs at least 4 GB of free space.";
+                if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder.Text))).AvailableFreeSpace < Installer.NeededBytes(iso.Text))
+                    return "That drive needs at least " + (Installer.NeededBytes(iso.Text) >> 30) + " GB of free space.";
             }
             catch (Exception e) { return "The game cannot be installed there (" + e.Message.TrimEnd('.') + "). Choose another folder."; }
             return null;
@@ -213,6 +213,7 @@ namespace Ben10
                 Show(setup);
                 return;
             }
+            if (Launcher.Data != null) { ShowReady(); return; }
             try { game.TakeSavesFrom(new Game(DefaultFolder)); }
             catch (Exception e) { MessageBox.Show(this, "The game is installed, but your saves from " + DefaultFolder + " could not be copied: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); }
             try
@@ -288,16 +289,24 @@ namespace Ben10
         }
 
         [STAThread]
-        static void Main()
+        static int Main(string[] args)
         {
+            int? code = Launcher.Run(args);
+            if (code != null) return code.Value;
             Native.SetProcessDPIAware();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var window = new Window();
             // Started from the folder of an installed game: straight to Play. A downloaded copy always offers to install, also to update or to use another folder.
-            var here = new Game(Path.GetDirectoryName(Application.ExecutablePath));
+            var here = new Game(Launcher.Data ?? Path.GetDirectoryName(Application.ExecutablePath));
+            if (Launcher.Data != null)   // a game launcher looks after the folder, the shortcut and the saves
+            {
+                window.folder.Text = Launcher.Data;
+                window.shortcut.Checked = window.shortcut.Visible = false;
+            }
             if (here.Installed) { window.game = here; window.ShowReady(); } else window.Show(window.setup);
             Application.Run(window);
+            return 0;
         }
     }
 
