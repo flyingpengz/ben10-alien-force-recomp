@@ -1,5 +1,7 @@
 # Ben 10: Alien Force (PS2) for PC
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 An unofficial PC version of *Ben 10: Alien Force* for the PlayStation 2, made by static recompilation: the game's own code is
 translated to C++ and built as a Windows program.
 
@@ -31,8 +33,21 @@ The game has not been played through.
 
 ## Install it
 
-You need Windows 10 (version 1903 or later) or 11, 64-bit, 4 GB of free space (the installed game takes about 1.5 GB), an internet connection, and a disc image (`.iso`) made
-from your own US copy of the game.
+You need Windows 10 (version 1903 or later) or 11, 64-bit, 4 GB of free space (the installed game takes about 1.5 GB), an internet connection, and a disc image (`.iso` or `.chd`) made
+from your own US copy of the game. A `.chd` needs 8 GB, because it is unpacked into the game's folder.
+
+### With a game launcher
+
+[RecompLauncher](https://recomplauncher.com) and [Quiver](https://quiverlauncher.com) can install the game, start it and keep it up to date. They use
+`Ben10AlienForceRecomp-...-Windows-x64.zip` from the [releases](https://github.com/flyingpengz/ben10-alien-force-recomp/releases/latest): choose your disc image once,
+wait while the game is built, and press Play. After an update it is built again by itself when the update changed the game. Resolution, sound and (in RecompLauncher)
+keys can be changed on the game's page.
+
+Saves, settings and the built game are in the `recompdata` folder inside the game's folder. To bring your saves from an earlier install, copy its
+`engine\games\ben10-120-wide\ben10.ps2` to `recompdata\engine\games\ben10-120-wide` before you play.
+Only Windows is tested; on Linux through Proton it has not been tried.
+
+### With the setup app
 
 1. Download **Ben 10 Setup.exe** from the [latest release](https://github.com/flyingpengz/ben10-alien-force-recomp/releases/latest) and open it.
 2. Press **Browse** and choose your disc image. The app checks right away that it is the right version.
@@ -68,7 +83,9 @@ HUD, menu and film fixes. It needs [Git for Windows](https://git-scm.com/downloa
 powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Iso "C:\Games\Ben 10 Alien Force.iso"
 ```
 
-The `120` and `60` versions have not been built with this script yet. To make the app itself, run `bash app/build.sh` in Git Bash.
+The `120` and `60` versions have not been built with this script yet. To make the app itself, run `bash app/build.sh` in Git Bash, and
+`bash app/package.sh <version>` for the zip. Without its window the app takes `--prepare --game <disc image> --data <folder>` to install or update, and
+`--play --data <folder>` to start the game.
 
 </details>
 
@@ -81,7 +98,8 @@ timers and the controller keep the console's time, so nothing speeds up. The mea
 
 | Folder | What is in it |
 |---|---|
-| `app/` | the Windows app that installs and starts the game |
+| `app/` | the Windows app that installs and starts the game, and the script that makes the zip for launchers |
+| `recomplauncher.json` | tells game launchers how to install, start and set up the game; written by `app/make-manifest.py` |
 | `engine-patches/` | the engine changes: `refresh-120.patch` adds `--refresh 120`, `faster.patch` removes slowdowns and freezes while saving |
 | `game-patches/` | the 60 and 120 FPS patches, the widescreen patch for HUD, menus and films, the script that writes it, and the picture settings |
 | `experimental/achievements/` | the achievements test: code, draft list and how it connects |
