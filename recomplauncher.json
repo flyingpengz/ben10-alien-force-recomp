@@ -1,0 +1,350 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Ben 10: Alien Force",
+  "repo": "flyingpengz/ben10-alien-force-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your disc image (.iso or .chd) of the USA PlayStation 2 release, serial SLUS-21815.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso",
+            "chd"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "SLUS-21815"
+        ]
+      }
+    }
+  ],
+  "prepare": {
+    "program": [
+      "Ben 10 Alien Force.exe"
+    ],
+    "args": [
+      "--prepare",
+      "--game={input:game}",
+      "--data={data}"
+    ],
+    "label": "The game, built on your PC from your disc image",
+    "done": [
+      "{data}/disc-image.txt",
+      "{data}/engine/build/native-ben10-120-wide/ps2run.exe"
+    ]
+  },
+  "start": {
+    "program": [
+      "Ben 10 Alien Force.exe"
+    ],
+    "args": [
+      "--play",
+      "--game={input:game}",
+      "--data={data}"
+    ],
+    "opens": "game"
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/engine/games/ben10-120-wide/keys.ini"
+        }
+      ],
+      "new": {
+        "scale": "3",
+        "renderer": "pcsx2"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Picture",
+      "help": "What the game draws at. Lower it if your graphics card struggles.",
+      "choices": [
+        {
+          "label": "1x (the console's own)",
+          "set": {
+            "scale": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "scale": "2"
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "scale": "3"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "scale": "4"
+          }
+        },
+        {
+          "label": "5x",
+          "set": {
+            "scale": "5"
+          }
+        },
+        {
+          "label": "6x",
+          "set": {
+            "scale": "6"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "scale": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "scale": "3"
+      }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Sound",
+      "help": "100 is the game's own loudness.",
+      "slider": {
+        "key": "volume",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%g"
+      },
+      "defaults": {
+        "volume": "100"
+      }
+    },
+    {
+      "id": "background",
+      "label": "Mute in Background",
+      "group": "Sound",
+      "help": "Silent while another window is in front.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mute_in_background": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mute_in_background": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "mute_in_background": "off"
+      }
+    },
+    {
+      "id": "keys",
+      "label": "Keyboard & Mouse",
+      "group": "Controls",
+      "help": "Controllers can be changed in the game: press F1.",
+      "bindings": {
+        "separator": ", ",
+        "max": 3,
+        "names": {
+          "Return": "Enter",
+          "Escape": "Esc",
+          "Shift": "Left Shift",
+          "Ctrl": "Left Ctrl",
+          "Alt": "Left Alt",
+          "Mouse Left": "Left Mouse",
+          "Mouse Right": "Right Mouse",
+          "Mouse Middle": "Middle Mouse",
+          "Mouse 4": "Mouse X1",
+          "Mouse 5": "Mouse X2"
+        },
+        "actions": [
+          {
+            "label": "Walk Up",
+            "key": "left_up"
+          },
+          {
+            "label": "Walk Down",
+            "key": "left_down"
+          },
+          {
+            "label": "Walk Left",
+            "key": "left_left"
+          },
+          {
+            "label": "Walk Right",
+            "key": "left_right"
+          },
+          {
+            "label": "Cross",
+            "key": "cross"
+          },
+          {
+            "label": "Circle",
+            "key": "circle"
+          },
+          {
+            "label": "Square",
+            "key": "square"
+          },
+          {
+            "label": "Triangle",
+            "key": "triangle"
+          },
+          {
+            "label": "L1",
+            "key": "l1"
+          },
+          {
+            "label": "R1",
+            "key": "r1"
+          },
+          {
+            "label": "L2",
+            "key": "l2"
+          },
+          {
+            "label": "R2",
+            "key": "r2"
+          },
+          {
+            "label": "L3",
+            "key": "l3"
+          },
+          {
+            "label": "R3",
+            "key": "r3"
+          },
+          {
+            "label": "D-Pad Up",
+            "key": "dpad_up"
+          },
+          {
+            "label": "D-Pad Down",
+            "key": "dpad_down"
+          },
+          {
+            "label": "D-Pad Left",
+            "key": "dpad_left"
+          },
+          {
+            "label": "D-Pad Right",
+            "key": "dpad_right"
+          },
+          {
+            "label": "Right Stick Up",
+            "key": "right_up"
+          },
+          {
+            "label": "Right Stick Down",
+            "key": "right_down"
+          },
+          {
+            "label": "Right Stick Left",
+            "key": "right_left"
+          },
+          {
+            "label": "Right Stick Right",
+            "key": "right_right"
+          },
+          {
+            "label": "Start",
+            "key": "start"
+          },
+          {
+            "label": "Select",
+            "key": "select"
+          }
+        ]
+      },
+      "defaults": {
+        "left_up": "W",
+        "left_down": "S",
+        "left_left": "A",
+        "left_right": "D",
+        "cross": "Space, Enter, Keypad Enter",
+        "circle": "E, Middle Mouse",
+        "square": "Left Mouse",
+        "triangle": "Right Mouse",
+        "l1": "Left Shift, Mouse X2",
+        "r1": "F",
+        "l2": "Q",
+        "r2": "R",
+        "l3": "X",
+        "r3": "C",
+        "dpad_up": "Up",
+        "dpad_down": "Down",
+        "dpad_left": "Left",
+        "dpad_right": "Right",
+        "right_up": "I",
+        "right_down": "K",
+        "right_left": "J",
+        "right_right": "L",
+        "start": "Esc",
+        "select": "Tab, Backspace"
+      }
+    }
+  ],
+  "saves": [
+    "{data}/engine/games/ben10-120-wide/ben10.ps2",
+    "{data}/engine/games/ben10-120-wide/keys.ini"
+  ],
+  "folders": {
+    "saves": [
+      {
+        "path": "{data}/engine/games/ben10-120-wide"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/engine/games/ben10-120-wide/logs"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Open Saves Folder",
+      "open": "saves",
+      "help": "The memory card (ben10.ps2), the keys and the logs."
+    }
+  ],
+  "exit_codes": {
+    "20": "That disc image is not the USA PlayStation 2 release (SLUS-21815), or it is damaged. Pick another one on the game's page.",
+    "21": "The game is not built yet. Set it up again on its page.",
+    "22": "Your disc image is not where it was. Pick it again on the game's page."
+  },
+  "system": {
+    "windows": {
+      "version": "10.0.18362",
+      "graphics": {
+        "d3d12": "12_0"
+      }
+    },
+    "minimum": {
+      "os": "Windows 10 (version 1903 or later) or 11, 64-bit",
+      "storage": "4 GB"
+    },
+    "notes": "For the full 120 FPS, set your monitor to 120 Hz in Windows. The game has not been played through yet: expect problems after the first level."
+  }
+}
