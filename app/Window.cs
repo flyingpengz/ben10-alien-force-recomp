@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Ben 10: Alien Force for PC (unofficial)")]
 [assembly: AssemblyProduct("Ben 10: Alien Force for PC (unofficial)")]
-[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.3.1.0")]
 
 namespace Ben10
 {
