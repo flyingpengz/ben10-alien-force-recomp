@@ -22,6 +22,21 @@
           "SLUS-21815"
         ]
       }
+    },
+    {
+      "id": "textures",
+      "label": "HD texture pack (.zip)",
+      "help": "Optional, and made by fans: download it yourself from github.com/Atreus171/Ben10-Alien-Force-PS2-HD-Textures. It needs about 1.1 GB more.",
+      "role": "other",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "zip"
+          ]
+        }
+      ]
     }
   ],
   "prepare": {
@@ -31,7 +46,8 @@
     "args": [
       "--prepare",
       "--game={input:game}",
-      "--data={data}"
+      "--data={data}",
+      "--textures={input:textures}"
     ],
     "label": "The game, built on your PC from your disc image",
     "done": [
@@ -63,6 +79,15 @@
         "scale": "3",
         "renderer": "pcsx2"
       }
+    },
+    {
+      "id": "app",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/options.ini"
+        }
+      ]
     }
   ],
   "settings": [
@@ -117,6 +142,60 @@
       ],
       "defaults": {
         "scale": "3"
+      }
+    },
+    {
+      "id": "hd_textures",
+      "label": "HD Textures",
+      "group": "Picture",
+      "in": "app",
+      "help": "Needs the texture pack, chosen in the game's setup.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hd_textures": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hd_textures": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "hd_textures": "on"
+      }
+    },
+    {
+      "id": "buttons",
+      "label": "Button Icons",
+      "group": "Picture",
+      "in": "app",
+      "help": "The buttons shown in the game.",
+      "choices": [
+        {
+          "label": "Match Controller",
+          "set": {
+            "buttons": "auto"
+          }
+        },
+        {
+          "label": "Xbox",
+          "set": {
+            "buttons": "xbox"
+          }
+        },
+        {
+          "label": "PlayStation",
+          "set": {
+            "buttons": "playstation"
+          }
+        }
+      ],
+      "defaults": {
+        "buttons": "auto"
       }
     },
     {
@@ -332,7 +411,8 @@
   "exit_codes": {
     "20": "That disc image is not the USA PlayStation 2 release (SLUS-21815), or it is damaged. Pick another one on the game's page.",
     "21": "The game is not built yet. Set it up again on its page.",
-    "22": "Your disc image is not where it was. Pick it again on the game's page."
+    "22": "Your disc image is not where it was. Pick it again on the game's page.",
+    "23": "The game is built, but that texture pack cannot be used. Pick another .zip or remove it."
   },
   "system": {
     "windows": {

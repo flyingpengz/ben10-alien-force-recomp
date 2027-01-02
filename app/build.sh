@@ -10,4 +10,4 @@ export MSYS2_ARG_CONV_EXCL='*'
   /res:../engine-patches/refresh-120.patch,refresh-120.patch /res:../engine-patches/faster.patch,faster.patch \
   /res:../game-patches/ben10-120fps.pnach,ben10-120fps.pnach /res:../game-patches/ben10-widescreen-2d.pnach,ben10-widescreen-2d.pnach \
   /res:../game-patches/settings-fast.ini,settings-fast.ini \
-  Setup.cs Launcher.cs Window.cs
+  Setup.cs Textures.cs Launcher.cs Window.cs

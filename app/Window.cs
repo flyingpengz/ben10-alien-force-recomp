@@ -23,9 +23,10 @@ namespace Ben10
         readonly Panel setup = new Panel(), working = new Panel(), ready = new Panel();
         readonly TextBox iso = new TextBox(), folder = new TextBox();
         readonly Label problem = new Label(), stage = new Label(), percent = new Label(), where = new Label();
-        readonly CheckBox shortcut = new CheckBox();
+        readonly CheckBox shortcut = new CheckBox(), hd = new CheckBox();
+        readonly ComboBox icons = new ComboBox();
         readonly ProgressBar bar = new ProgressBar();
-        readonly Button install, cancelButton, play;
+        readonly Button install, cancelButton, play, pack;
         CancellationTokenSource stop;
         Game game;
 
@@ -36,7 +37,7 @@ namespace Ben10
             Font = new Font("Segoe UI", 10f);
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(600, 400);
+            ClientSize = new Size(600, 460);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -79,9 +80,23 @@ namespace Ben10
             Put(ready, play, 30, 72, 220, 56);
             Put(ready, Note("The first time, the game says the memory card is unformatted. Choose Format, and you can save.\r\n\r\n" +
                 "F1 opens the menu for keys, controller and picture. F11 is full screen.\r\n\r\n" +
-                "For the full 120 FPS, set your monitor to 120 Hz or more in the Windows display settings."), 30, 148, 540, 130);
-            Put(ready, where, 30, 296, 540, 40); where.ForeColor = Soft;
-            Put(ready, Small("Open folder", delegate { Process.Start("explorer.exe", "\"" + game.Root + "\""); }), 30, 344, 120, 32);
+                "For the full 120 FPS, set your monitor to 120 Hz or more in the Windows display settings."), 30, 232, 540, 124);
+            hd.Text = "HD textures";
+            hd.CheckedChanged += delegate { if (!filling) Choose(delegate(Options o) { o.HdTextures = hd.Checked; }); };
+            Put(ready, hd, 30, 147, 130, 26);
+            pack = Small("Choose pack...", delegate { PickPack(); });
+            Put(ready, pack, 170, 145, 170, 29);
+            var get = new LinkLabel { Text = "Where to get it", LinkColor = Green, ActiveLinkColor = Color.White };
+            get.LinkClicked += delegate { Process.Start(Textures.PackPage); };
+            Put(ready, get, 354, 150, 200, 24);
+            Put(ready, Caption("Button icons"), 30, 188, 130, 24);
+            icons.DropDownStyle = ComboBoxStyle.DropDownList; icons.FlatStyle = FlatStyle.Flat; icons.BackColor = Field; icons.ForeColor = Color.White;
+            icons.AccessibleName = "Button icons";
+            icons.Items.AddRange(new object[] { "Match my controller", "Xbox", "PlayStation" });
+            icons.SelectedIndexChanged += delegate { if (!filling) Choose(delegate(Options o) { o.Buttons = IconNames[icons.SelectedIndex]; }); };
+            Put(ready, icons, 170, 185, 170, 28);
+            Put(ready, where, 30, 366, 540, 38); where.ForeColor = Soft;
+            Put(ready, Small("Open folder", delegate { Process.Start("explorer.exe", "\"" + game.Root + "\""); }), 30, 408, 120, 32);
 
             FormClosing += delegate(object s, FormClosingEventArgs e)
             {
@@ -111,7 +126,70 @@ namespace Ben10
             return b;
         }
         void Show(Panel page) { foreach (Panel p in new[] { setup, working, ready }) p.Visible = p == page; }
-        void ShowReady() { where.Text = "Installed in " + game.Root; Show(ready); play.Focus(); }
+        void ShowReady() { where.Text = "Installed in " + game.Root; ShowOptions(); Show(ready); play.Focus(); }
+
+        // HD textures and button icons. They count from the next start of the game.
+        static readonly string[] IconNames = { "auto", "xbox", "playstation" };
+        bool filling;
+        void ShowOptions()
+        {
+            filling = true;
+            var options = new Options(game);
+            bool there = Textures.HasPack(game);
+            hd.Enabled = there; hd.Checked = there && options.HdTextures;
+            pack.Text = there ? "Change pack..." : "Choose pack...";
+            icons.SelectedIndex = Math.Max(0, Array.IndexOf(IconNames, options.Buttons));
+            filling = false;
+        }
+
+        void Choose(Action<Options> change)
+        {
+            if (game == null) return;   // no game on this page yet
+            try { change(new Options(game)); }
+            catch (Exception e) { MessageBox.Show(this, "The choice could not be saved: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        }
+
+        void PickPack()
+        {
+            string zip;
+            using (var d = new OpenFileDialog { Title = "Choose the .zip of an HD texture pack for the US version", Filter = "Texture pack (*.zip)|*.zip" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                zip = d.FileName;
+            }
+            play.Enabled = pack.Enabled = hd.Enabled = false;
+            pack.Text = "Adding...";
+            int shown = -1;
+            var thread = new Thread(delegate()
+            {
+                string failed = null;
+                try
+                {
+                    Textures.Install(game, zip, CancellationToken.None, delegate(double at)
+                    {
+                        int now = (int)(at * 100);
+                        if (now == shown) return;
+                        shown = now;
+                        BeginInvoke((Action)delegate { pack.Text = "Adding... " + now + "%"; });
+                    });
+                    new Options(game).HdTextures = true;
+                }
+                catch (SetupError e) { failed = e.Message; }
+                catch (Exception e) { failed = "Something went wrong: " + e.Message; }
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        play.Enabled = pack.Enabled = true;
+                        ShowOptions();
+                        if (failed != null) MessageBox.Show(this, failed, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    });
+                }
+                catch (InvalidOperationException) { }   // the window was closed meanwhile
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
 
         void PickIso(object sender, EventArgs e)
         {
@@ -259,14 +337,14 @@ namespace Ben10
                 if (file == null) return;
                 game.SetDisc(file);
             }
-            play.Enabled = false; play.Text = "Playing";
+            play.Enabled = pack.Enabled = false; play.Text = "Playing";
             Process process;
             ShortDrive drive = null;
             try { drive = new ShortDrive(game.Root); process = game.Play(drive); }
             catch (Exception e)
             {
                 if (drive != null) drive.Dispose();
-                play.Enabled = true; play.Text = "Play";
+                play.Enabled = pack.Enabled = true; play.Text = "Play";
                 MessageBox.Show(this, "The game could not be started: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -282,7 +360,7 @@ namespace Ben10
 
         void Played(int code)
         {
-            play.Enabled = true; play.Text = "Play";
+            play.Enabled = pack.Enabled = true; play.Text = "Play";
             WindowState = FormWindowState.Normal;
             if (code != 0)
                 MessageBox.Show(this, "The game stopped with an error. What it said is in the newest file in\r\n" + Path.Combine(game.Folder, "logs"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);

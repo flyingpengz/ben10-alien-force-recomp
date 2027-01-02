@@ -40,8 +40,8 @@ from your own US copy of the game. A `.chd` needs 8 GB, because it is unpacked i
 
 [RecompLauncher](https://recomplauncher.com) and [Quiver](https://quiverlauncher.com) can install the game, start it and keep it up to date. They use
 `Ben10AlienForceRecomp-...-Windows-x64.zip` from the [releases](https://github.com/flyingpengz/FullForcePort/releases/latest): choose your disc image once,
-wait while the game is built, and press Play. After an update it is built again by itself when the update changed the game. Resolution, sound and (in RecompLauncher)
-keys can be changed on the game's page.
+wait while the game is built, and press Play. After an update it is built again by itself when the update changed the game. Resolution, HD textures, button icons, sound
+and (in RecompLauncher) keys can be changed on the game's page.
 
 Saves, settings and the built game are in the `recompdata` folder inside the game's folder. To bring your saves from an earlier install, copy its
 `engine\games\ben10-120-wide\ben10.ps2` to `recompdata\engine\games\ben10-120-wide` before you play.
@@ -73,6 +73,19 @@ Good to know:
 - To remove the game, delete its folder (*Open folder* in the app shows it) and the shortcut. Your saves are in there too, in
   `engine\games\ben10-120-wide`.
 
+### HD textures and button icons
+
+Both are optional, and can be switched in the app before you press Play, or on the game's page in RecompLauncher.
+
+- **HD textures.** Atreus171 makes [an HD texture pack](https://github.com/Atreus171/Ben10-Alien-Force-PS2-HD-Textures) for this game. It is not part of this project and not
+  included here. Download its `.zip` from the [pack's releases](https://github.com/Atreus171/Ben10-Alien-Force-PS2-HD-Textures/releases) (1.1 GB), then press **Choose pack...** in
+  the app, or choose it in the launcher's setup of the game. Version 0.3 covers the HUD, the menus and levels 1 to 3, and the start of level 4. The rest keeps the
+  original textures.
+- **Button icons.** The game can show Xbox buttons instead of PlayStation ones. *Match my controller* uses Xbox icons unless a PlayStation or Nintendo controller is
+  connected, and PlayStation icons when there is no controller. The app draws the Xbox icons itself.
+
+The F1 menu's *Texture pack* line switches both off and on while you play.
+
 <details>
 <summary>For developers: the setup script</summary>
 
@@ -85,7 +98,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Iso "C:\Games\Ben 10 Alien
 
 The `120` and `60` versions have not been built with this script yet. To make the app itself, run `bash app/build.sh` in Git Bash, and
 `bash app/package.sh <version>` for the zip. Without its window the app takes `--prepare --game <disc image> --data <folder>` to install or update, and
-`--play --data <folder>` to start the game.
+`--play --data <folder>` to start the game. `--textures <.zip>` after `--prepare` adds a texture pack. `setup.ps1` has no texture or icon options.
 
 </details>
 
@@ -118,6 +131,7 @@ added. Please don't ask for them or post them here. What you build from your dis
   renderer, and `faster.patch` changes a small part of it.
 - The 16:9 patch for the 3D view is by Sergx12, from [PCSX2's patch collection](https://github.com/PCSX2/pcsx2_patches). It is
   downloaded during setup and not included here.
+- The optional [HD texture pack](https://github.com/Atreus171/Ben10-Alien-Force-PS2-HD-Textures) is by Atreus171. Players download it from there.
 - [Recomp Achievements](https://github.com/elripalda/RecompAchievements) by Ripalda, used by the achievements test and not included here.
 
 GPL-3.0-or-later, like the engine. See [LICENSE](LICENSE) and [NOTICE.txt](NOTICE.txt).

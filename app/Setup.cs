@@ -158,6 +158,8 @@ namespace Ben10
             start.WorkingDirectory = work.Engine;
             start.UseShellExecute = false;
             start.EnvironmentVariables["PS2_GS_API"] = "d3d12";
+            string textures = Textures.Folder(work);
+            if (textures != null) start.EnvironmentVariables["PS2_TEX_PACK"] = textures;
             return Process.Start(start);
         }
     }
