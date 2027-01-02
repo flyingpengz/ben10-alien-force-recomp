@@ -16,6 +16,11 @@ mkdir -p "$work"
 bash app/build.sh "$work"
 mv "$work/Ben 10 Setup.exe" "$work/Ben 10 Alien Force.exe"
 cp recomplauncher.json README.md LICENSE LICENSE-MIT.txt NOTICE.txt "$work/"
+# Files in the folder HAVE, if it is set, are not downloaded again; their checksums are checked all the same
+if [ -n "${HAVE:-}" ]; then
+    mkdir -p "$work/bundle"
+    for file in "$HAVE"/*; do cp "$file" "$work/bundle/$(basename "$file").part"; done
+fi
 "$work/Ben 10 Alien Force.exe" --bundle "$work/bundle" | cat
 test "$(ls "$work/bundle" | wc -l)" = 9
 
