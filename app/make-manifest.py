@@ -28,7 +28,7 @@ manifest = {
     '$schema': 'https://recomplauncher.com/schema/recomplauncher.json',
     'format': 1,
     'name': 'Ben 10: Alien Force',
-    'repo': 'flyingpengz/ben10-alien-force-recomp',
+    'repo': 'flyingpengz/FullForcePort',
     'inputs': [{
         'id': 'game',
         'label': 'Your disc image (.iso or .chd) of the USA PlayStation 2 release, serial SLUS-21815.',

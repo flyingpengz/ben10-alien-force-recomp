@@ -39,7 +39,7 @@ from your own US copy of the game. A `.chd` needs 8 GB, because it is unpacked i
 ### With a game launcher
 
 [RecompLauncher](https://recomplauncher.com) and [Quiver](https://quiverlauncher.com) can install the game, start it and keep it up to date. They use
-`Ben10AlienForceRecomp-...-Windows-x64.zip` from the [releases](https://github.com/flyingpengz/ben10-alien-force-recomp/releases/latest): choose your disc image once,
+`Ben10AlienForceRecomp-...-Windows-x64.zip` from the [releases](https://github.com/flyingpengz/FullForcePort/releases/latest): choose your disc image once,
 wait while the game is built, and press Play. After an update it is built again by itself when the update changed the game. Resolution, sound and (in RecompLauncher)
 keys can be changed on the game's page.
 
@@ -49,7 +49,7 @@ Only Windows is tested; on Linux through Proton it has not been tried.
 
 ### With the setup app
 
-1. Download **Ben 10 Setup.exe** from the [latest release](https://github.com/flyingpengz/ben10-alien-force-recomp/releases/latest) and open it.
+1. Download **Ben 10 Setup.exe** from the [latest release](https://github.com/flyingpengz/FullForcePort/releases/latest) and open it.
 2. Press **Browse** and choose your disc image. The app checks right away that it is the right version.
 3. Press **Install** and wait a few minutes. The app downloads what it needs (about 380 MB) and builds the game on your PC.
 4. Press **Play**. Next time, use the *Ben 10 Alien Force* shortcut on your desktop.
