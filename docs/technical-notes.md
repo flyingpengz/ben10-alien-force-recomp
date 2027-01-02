@@ -85,5 +85,8 @@ The PC was busier during the final "before" runs, so part of that difference doe
   one of them, or `textures` for both. The icons are `.dds` files because the engine prefers those to a `.png` of the same name, so they win over the pack's without changing it.
 - The game has its button icons in two pictures: the sheet with the icons beside texts (128 x 128, `dcbd03bb1a2b4f9c-88175cd36c1eda8e-00001dd3`) and the controller on the Control Layout
   screen (256 x 256, `2717a17589efbbfb-d4bbc1521a6d263c-00002213`, of which the part from 47 to 208 from the top is shown). The app draws both at four times that size. Alpha 128 is solid.
+- Speed with the pack (v0.3) and without it, RTX 4060, Ryzen 9 3900X, 3x, D3D12. Medians of 24 runs each of the first two fights (25 s): 120.0 and 120.0 FPS, slowest 1% of
+  frames 112.3 and 110.1 FPS. Medians of 8 runs each from startup through the first fight (145 s): 119.9 and 119.9 FPS, slowest 1% 116.3 and 116.3. Windows reported
+  mouse or keyboard input during every one of these runs, so the slowest frames are likely a little worse than on an untouched PC, on both sides.
 - The pack's pictures are 6 times the original size. PCSX2's renderer, the one used here, takes any size; the engine's classic one only takes 1, 2, 4 and 8 times.
 - The choices are in `options.ini` in the game's folder. `auto` follows `RECOMPLAUNCHER_PAD` from RecompLauncher, otherwise the maker of the first connected controller.

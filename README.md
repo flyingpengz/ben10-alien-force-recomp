@@ -80,7 +80,7 @@ Both are optional, and can be switched in the app before you press Play, or on t
 - **HD textures.** Atreus171 makes [an HD texture pack](https://github.com/Atreus171/Ben10-Alien-Force-PS2-HD-Textures) for this game. It is not part of this project and not
   included here. Download its `.zip` from the [pack's releases](https://github.com/Atreus171/Ben10-Alien-Force-PS2-HD-Textures/releases) (1.1 GB), then press **Choose pack...** in
   the app, or choose it in the launcher's setup of the game. Version 0.3 covers the HUD, the menus and levels 1 to 3, and the start of level 4. The rest keeps the
-  original textures.
+  original textures. On our test PC (RTX 4060, Ryzen 9 3900X, 3x resolution) the game ran at 120 FPS with the pack, the same as without it. Slower PCs are not tested.
 - **Button icons.** The game can show Xbox buttons instead of PlayStation ones. *Match my controller* uses Xbox icons unless a PlayStation or Nintendo controller is
   connected, and PlayStation icons when there is no controller. The app draws the Xbox icons itself.
 
